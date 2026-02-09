@@ -45,6 +45,22 @@ pub struct AssignParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct UpdateParams {
+    pub id: i64,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub priority: Option<String>,
+    pub ticket_type: Option<String>,
+    pub agent: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DeleteParams {
+    pub id: i64,
+    pub agent: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct GetParams {
     pub id: i64,
 }
@@ -157,6 +173,31 @@ impl TicketMcpServer {
         }
     }
 
+    #[tool(description = "Update a ticket's fields (title, description, priority, ticket_type)")]
+    async fn update_ticket(&self, Parameters(params): Parameters<UpdateParams>) -> String {
+        let svc = self.service.lock().unwrap();
+        match svc.update_ticket(
+            params.id,
+            params.title.as_deref(),
+            params.description.as_deref(),
+            params.priority.as_deref(),
+            params.ticket_type.as_deref(),
+            &params.agent,
+        ) {
+            Ok(ticket) => serde_json::to_string_pretty(&ticket).unwrap(),
+            Err(e) => format_error(e),
+        }
+    }
+
+    #[tool(description = "Delete a ticket by ID")]
+    async fn delete_ticket(&self, Parameters(params): Parameters<DeleteParams>) -> String {
+        let svc = self.service.lock().unwrap();
+        match svc.delete_ticket(params.id, &params.agent) {
+            Ok(()) => serde_json::to_string_pretty(&serde_json::json!({ "deleted": params.id })).unwrap(),
+            Err(e) => format_error(e),
+        }
+    }
+
     #[tool(description = "Get a ticket by ID")]
     async fn get_ticket(&self, Parameters(params): Parameters<GetParams>) -> String {
         let svc = self.service.lock().unwrap();
@@ -234,6 +275,15 @@ impl TicketMcpServer {
     async fn add_link(&self, Parameters(params): Parameters<LinkParams>) -> String {
         let svc = self.service.lock().unwrap();
         match svc.add_link(params.source_id, params.target_id, &params.link_type, &params.agent) {
+            Ok(links) => serde_json::to_string_pretty(&links).unwrap(),
+            Err(e) => format_error(e),
+        }
+    }
+
+    #[tool(description = "Remove a link between tickets")]
+    async fn remove_link(&self, Parameters(params): Parameters<LinkParams>) -> String {
+        let svc = self.service.lock().unwrap();
+        match svc.remove_link(params.source_id, params.target_id, &params.link_type, &params.agent) {
             Ok(links) => serde_json::to_string_pretty(&links).unwrap(),
             Err(e) => format_error(e),
         }

@@ -37,6 +37,9 @@ pub enum TicketError {
     #[error("ticket {0} is not claimed")]
     NotClaimed(i64),
 
+    #[error("ticket {0} has children and cannot be deleted")]
+    HasChildren(i64),
+
     #[error("storage error: {0}")]
     Storage(#[from] rusqlite::Error),
 }
@@ -54,6 +57,7 @@ impl TicketError {
             TicketError::DependencyCycle => "dependency_cycle",
             TicketError::AlreadyClaimed(_, _) => "already_claimed",
             TicketError::NotClaimed(_) => "not_claimed",
+            TicketError::HasChildren(_) => "has_children",
             TicketError::Storage(_) => "storage_error",
         }
     }

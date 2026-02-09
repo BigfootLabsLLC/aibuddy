@@ -71,6 +71,35 @@ pub fn run(db: Option<String>, profile: Option<String>, command: Command) -> Res
                 println!("{}", serde_json::to_string_pretty(&tickets)?);
             }
         }
+        Command::Update {
+            id,
+            title,
+            description,
+            priority,
+            ticket_type,
+            agent,
+        } => {
+            let agent = resolve_agent_with_profile(agent.as_deref(), profile.as_deref())?;
+            let ticket = service.update_ticket(
+                id,
+                title.as_deref(),
+                description.as_deref(),
+                priority.as_deref(),
+                ticket_type.as_deref(),
+                &agent,
+            )?;
+            println!("{}", serde_json::to_string_pretty(&ticket)?);
+        }
+        Command::Delete { id, agent } => {
+            let agent = resolve_agent_with_profile(agent.as_deref(), profile.as_deref())?;
+            service.delete_ticket(id, &agent)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "deleted": id,
+                }))?
+            );
+        }
         Command::Get { id, brief } => {
             let ticket = service.get_ticket(id)?;
             if brief {

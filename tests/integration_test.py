@@ -570,6 +570,64 @@ def test_multi_agent_workflow(db: str):
           f"got {len(history)} events")
 
 
+def test_update_ticket(db: str):
+    """Test updating ticket fields."""
+    print("\n== Update Ticket ==")
+
+    run(["create", "--title", "Original title", "--description", "Old desc",
+         "--priority", "low", "--ticket-type", "task", "--creator", "alpha"], db)
+
+    # Update title
+    t = run(["update", "1", "--title", "New title", "--agent", "alpha"], db)
+    check("update title", t["title"] == "New title")
+    check("description preserved", t["description"] == "Old desc")
+
+    # Update priority and description
+    t = run(["update", "1", "--priority", "critical", "--description", "New desc", "--agent", "alpha"], db)
+    check("update priority", t["priority"] == "critical")
+    check("update description", t["description"] == "New desc")
+    check("title preserved", t["title"] == "New title")
+
+    # Update type
+    t = run(["update", "1", "--ticket-type", "bug", "--agent", "beta"], db)
+    check("update type", t["ticket_type"] == "bug")
+
+    # History records updates
+    history = run(["history", "1"], db)
+    update_events = [h for h in history if h["event_type"] == "updated"]
+    check("update history recorded", len(update_events) == 3, f"got {len(update_events)}")
+
+
+def test_delete_ticket(db: str):
+    """Test deleting tickets."""
+    print("\n== Delete Ticket ==")
+
+    run(["create", "--title", "To delete", "--creator", "alpha"], db)
+    run(["create", "--title", "To keep", "--creator", "alpha"], db)
+
+    # Add some related data
+    run(["add-tag", "1", "--tag", "temp", "--agent", "alpha"], db)
+    run(["comment", "1", "--content", "will be deleted", "--agent", "alpha"], db)
+
+    # Delete
+    result = run(["delete", "1", "--agent", "alpha"], db)
+    check("delete returns confirmation", result["deleted"] == 1)
+
+    # Verify gone
+    output = run(["get", "1"], db, expect_fail=True)
+    check("deleted ticket not found", "not_found" in output.lower() or "not found" in output.lower())
+
+    # Other ticket still exists
+    t = run(["get", "2"], db)
+    check("other ticket preserved", t["title"] == "To keep")
+
+    # Can't delete parent with children
+    run(["create", "--title", "Parent", "--creator", "alpha"], db)
+    run(["create", "--title", "Child", "--parent", "3", "--creator", "alpha"], db)
+    output = run(["delete", "3", "--agent", "alpha"], db, expect_fail=True)
+    check("delete parent with children blocked", "children" in output.lower())
+
+
 def test_error_cases(db: str):
     """Test various error conditions."""
     print("\n== Error Cases ==")
@@ -613,6 +671,8 @@ def main():
         test_context,
         test_blocked_state,
         test_invalid_transitions,
+        test_update_ticket,
+        test_delete_ticket,
         test_multi_agent_workflow,
         test_error_cases,
     ]

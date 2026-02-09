@@ -38,6 +38,46 @@ impl<S: Storage> TicketService<S> {
         Ok(ticket)
     }
 
+    pub fn update_ticket(
+        &self,
+        id: i64,
+        title: Option<&str>,
+        description: Option<&str>,
+        priority: Option<&str>,
+        ticket_type: Option<&str>,
+        agent: &str,
+    ) -> Result<Ticket, TicketError> {
+        self.storage.get_ticket(id)?; // verify exists
+        let ticket = self.storage.update_ticket_fields(id, title, description, priority, ticket_type)?;
+        self.storage.append_history(NewHistoryEvent {
+            ticket_id: id,
+            event_type: "updated".into(),
+            agent_id: Some(agent.into()),
+            from_state: None,
+            to_state: None,
+            reason: None,
+            data: Some(serde_json::json!({
+                "title": title,
+                "description": description,
+                "priority": priority,
+                "ticket_type": ticket_type,
+            })),
+        })?;
+        Ok(ticket)
+    }
+
+    pub fn delete_ticket(&self, id: i64, agent: &str) -> Result<(), TicketError> {
+        self.storage.get_ticket(id)?; // verify exists
+        // Prevent deleting tickets that have children
+        let children = self.storage.get_children(id)?;
+        if !children.is_empty() {
+            return Err(TicketError::HasChildren(id));
+        }
+        let _ = agent; // recorded for audit but history is deleted with ticket
+        self.storage.delete_ticket(id)?;
+        Ok(())
+    }
+
     pub fn get_ticket(&self, id: i64) -> Result<Ticket, TicketError> {
         self.storage.get_ticket(id)
     }

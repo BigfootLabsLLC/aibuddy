@@ -17,6 +17,17 @@ pub trait Storage {
         claimed_by: Option<&str>,
     ) -> Result<Ticket, TicketError>;
 
+    fn update_ticket_fields(
+        &self,
+        id: i64,
+        title: Option<&str>,
+        description: Option<&str>,
+        priority: Option<&str>,
+        ticket_type: Option<&str>,
+    ) -> Result<Ticket, TicketError>;
+
+    fn delete_ticket(&self, id: i64) -> Result<(), TicketError>;
+
     fn mark_reopened(&self, id: i64) -> Result<(), TicketError>;
 
     fn set_assignee(&self, id: i64, assignee: Option<&str>) -> Result<(), TicketError>;

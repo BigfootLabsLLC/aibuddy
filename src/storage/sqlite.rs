@@ -200,6 +200,75 @@ impl Storage for SqliteStorage {
         self.get_ticket(id)
     }
 
+    fn update_ticket_fields(
+        &self,
+        id: i64,
+        title: Option<&str>,
+        description: Option<&str>,
+        priority: Option<&str>,
+        ticket_type: Option<&str>,
+    ) -> Result<Ticket, TicketError> {
+        let now = Utc::now().to_rfc3339();
+        let mut sets = vec!["updated_at = ?1"];
+        let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = vec![Box::new(now)];
+
+        if let Some(t) = title {
+            param_values.push(Box::new(t.to_string()));
+            sets.push("title = ?");
+        }
+        if let Some(d) = description {
+            param_values.push(Box::new(d.to_string()));
+            sets.push("description = ?");
+        }
+        if let Some(p) = priority {
+            param_values.push(Box::new(p.to_string()));
+            sets.push("priority = ?");
+        }
+        if let Some(tt) = ticket_type {
+            param_values.push(Box::new(tt.to_string()));
+            sets.push("ticket_type = ?");
+        }
+
+        // Rebuild with correct parameter indices
+        let mut numbered_sets = Vec::new();
+        numbered_sets.push("updated_at = ?1".to_string());
+        for (i, set) in sets.iter().skip(1).enumerate() {
+            let parts: Vec<&str> = set.split(" = ?").collect();
+            numbered_sets.push(format!("{} = ?{}", parts[0], i + 2));
+        }
+
+        let sql = format!(
+            "UPDATE tickets SET {} WHERE id = ?{}",
+            numbered_sets.join(", "),
+            param_values.len() + 1
+        );
+        param_values.push(Box::new(id));
+
+        let params_refs: Vec<&dyn rusqlite::types::ToSql> =
+            param_values.iter().map(|b| b.as_ref()).collect();
+
+        let rows = self.conn.execute(&sql, params_refs.as_slice())?;
+        if rows == 0 {
+            return Err(TicketError::NotFound(id));
+        }
+        self.get_ticket(id)
+    }
+
+    fn delete_ticket(&self, id: i64) -> Result<(), TicketError> {
+        // Delete related data first (foreign keys)
+        self.conn.execute("DELETE FROM comments WHERE ticket_id = ?1", params![id])?;
+        self.conn.execute("DELETE FROM ticket_tags WHERE ticket_id = ?1", params![id])?;
+        self.conn.execute("DELETE FROM ticket_links WHERE source_id = ?1 OR target_id = ?1", params![id])?;
+        self.conn.execute("DELETE FROM dependencies WHERE ticket_id = ?1 OR depends_on_id = ?1", params![id])?;
+        self.conn.execute("DELETE FROM artifacts WHERE ticket_id = ?1", params![id])?;
+        self.conn.execute("DELETE FROM history WHERE ticket_id = ?1", params![id])?;
+        let rows = self.conn.execute("DELETE FROM tickets WHERE id = ?1", params![id])?;
+        if rows == 0 {
+            return Err(TicketError::NotFound(id));
+        }
+        Ok(())
+    }
+
     fn mark_reopened(&self, id: i64) -> Result<(), TicketError> {
         let now = Utc::now().to_rfc3339();
         let rows = self.conn.execute(
@@ -1037,6 +1106,85 @@ mod tests {
         // Self-link rejected
         let err = svc.add_link(1, 1, "blocks", "a").unwrap_err();
         assert!(matches!(err, TicketError::SelfDependency(_)));
+    }
+
+    #[test]
+    fn update_ticket_fields() {
+        let svc = test_service();
+        let t = svc
+            .create_ticket(NewTicket {
+                title: "Original".into(),
+                description: Some("Old desc".into()),
+                ticket_type: None,
+                priority: None,
+                creator: "a".into(),
+                assignee: None,
+                parent_id: None,
+                context: None,
+            })
+            .unwrap();
+        assert_eq!(t.title, "Original");
+
+        // Update title only
+        let t = svc.update_ticket(1, Some("Updated"), None, None, None, "a").unwrap();
+        assert_eq!(t.title, "Updated");
+        assert_eq!(t.description, "Old desc"); // preserved
+
+        // Update priority and description
+        let t = svc.update_ticket(1, None, Some("New desc"), Some("critical"), None, "a").unwrap();
+        assert_eq!(t.description, "New desc");
+        assert_eq!(t.priority, Priority::Critical);
+        assert_eq!(t.title, "Updated"); // preserved
+    }
+
+    #[test]
+    fn delete_ticket_basic() {
+        let svc = test_service();
+        svc.create_ticket(NewTicket {
+            title: "Doomed".into(),
+            description: None,
+            ticket_type: None,
+            priority: None,
+            creator: "a".into(),
+            assignee: None,
+            parent_id: None,
+            context: None,
+        })
+        .unwrap();
+
+        svc.delete_ticket(1, "a").unwrap();
+        let err = svc.get_ticket(1).unwrap_err();
+        assert!(matches!(err, TicketError::NotFound(1)));
+    }
+
+    #[test]
+    fn delete_ticket_with_children_blocked() {
+        let svc = test_service();
+        svc.create_ticket(NewTicket {
+            title: "Parent".into(),
+            description: None,
+            ticket_type: None,
+            priority: None,
+            creator: "a".into(),
+            assignee: None,
+            parent_id: None,
+            context: None,
+        })
+        .unwrap();
+        svc.create_ticket(NewTicket {
+            title: "Child".into(),
+            description: None,
+            ticket_type: None,
+            priority: None,
+            creator: "a".into(),
+            assignee: None,
+            parent_id: Some(1),
+            context: None,
+        })
+        .unwrap();
+
+        let err = svc.delete_ticket(1, "a").unwrap_err();
+        assert!(matches!(err, TicketError::HasChildren(1)));
     }
 
     #[test]

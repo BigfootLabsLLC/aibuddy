@@ -85,6 +85,34 @@ pub enum Command {
         #[arg(long)]
         brief: bool,
     },
+    /// Update a ticket's fields (title, description, priority, type)
+    Update {
+        /// Ticket ID
+        id: i64,
+        /// New title
+        #[arg(long)]
+        title: Option<String>,
+        /// New description
+        #[arg(long)]
+        description: Option<String>,
+        /// New priority
+        #[arg(long)]
+        priority: Option<String>,
+        /// New ticket type
+        #[arg(long, name = "type")]
+        ticket_type: Option<String>,
+        /// Agent ID (optional if identity configured via `init`)
+        #[arg(long)]
+        agent: Option<String>,
+    },
+    /// Delete a ticket
+    Delete {
+        /// Ticket ID
+        id: i64,
+        /// Agent ID (optional if identity configured via `init`)
+        #[arg(long)]
+        agent: Option<String>,
+    },
     /// Get a ticket by ID
     Get {
         /// Ticket ID
