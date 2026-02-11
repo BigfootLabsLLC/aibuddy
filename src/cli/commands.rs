@@ -291,7 +291,7 @@ pub fn run(db: Option<String>, profile: Option<String>, command: Command) -> Res
             let ticket = service.set_ticket_project(id, project_id, &agent)?;
             println!("{}", serde_json::to_string_pretty(&ticket)?);
         }
-        Command::ServeMcp | Command::Serve { .. } | Command::Init { .. } | Command::InitClaude => {
+        Command::ServeMcp | Command::Serve { .. } | Command::Init { .. } | Command::InitAi => {
             // Handled in main.rs before this function
             unreachable!("handled in main");
         }
@@ -322,7 +322,7 @@ fn resolve_project_id(
     }
 }
 
-pub fn claude_md_snippet() -> &'static str {
+pub fn ai_instructions_snippet() -> &'static str {
     r#"## Work Tracking with aibuddy
 
 **Always use aibuddy tickets to track your work.** This project uses aibuddy for

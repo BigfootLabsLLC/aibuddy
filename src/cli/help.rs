@@ -12,7 +12,7 @@ pub fn print_banner() {
     println!("  aibuddy --ai-help <section>   Detail for a specific section or command");
     println!();
     println!("Sections: commands, state-machine, concepts");
-    println!("Commands: init, init-claude, create, list, get, update, delete, claim, release, transition, attach, depend, link, unlink, links, assign, add-tag, remove-tag, children, update-context, mark-criterion, comment, comments, history, create-project, list-projects, set-project, serve-mcp, serve");
+    println!("Commands: init, init-ai, create, list, get, update, delete, claim, release, transition, attach, depend, link, unlink, links, assign, add-tag, remove-tag, children, update-context, mark-criterion, comment, comments, history, create-project, list-projects, set-project, serve-mcp, serve");
 }
 
 /// Print the progressive AI help JSON. If section is None, print the TOC.
