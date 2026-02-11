@@ -537,22 +537,18 @@ function render(t) {
   if (t.state === 'review') {
     html += `<div class="validation-section"><h3>Human Validation</h3>`;
     if (t.requires_validation) {
-      html += `<p style="font-size:13px;color:var(--text2);margin-bottom:8px">This ticket requires validation. Verify to approve, reject to send back, or fail.</p>
+      html += `<p style="font-size:13px;color:var(--text2);margin-bottom:8px">This ticket requires validation. Verify to approve, or reject to send back.</p>
       <div class="validation-actions">
         <button class="btn btn-success" onclick="verify()">Verify</button>
         <textarea id="reject-reason" placeholder="Reason for rejection (required)..."></textarea>
         <button class="btn" style="background:var(--yellow);color:#000" onclick="reject()">Reject</button>
-        <textarea id="fail-reason" placeholder="Reason for failure (required)..."></textarea>
-        <button class="btn btn-danger" onclick="failValidation()">Fail</button>
       </div>`;
     } else {
-      html += `<p style="font-size:13px;color:var(--text2);margin-bottom:8px">This ticket is awaiting review. Approve to mark done, reject to send back, or fail.</p>
+      html += `<p style="font-size:13px;color:var(--text2);margin-bottom:8px">This ticket is awaiting review. Approve to mark done, or reject to send back.</p>
       <div class="validation-actions">
         <button class="btn btn-success" onclick="approve()">Approve</button>
         <textarea id="reject-reason" placeholder="Reason for rejection (required)..."></textarea>
         <button class="btn" style="background:var(--yellow);color:#000" onclick="reject()">Reject</button>
-        <textarea id="fail-reason" placeholder="Reason for failure (required)..."></textarea>
-        <button class="btn btn-danger" onclick="failValidation()">Fail</button>
       </div>`;
     }
     html += `</div>`;
