@@ -35,6 +35,9 @@ pub struct CreateParams {
     pub assignee: Option<String>,
     pub parent_id: Option<i64>,
     pub project_id: Option<i64>,
+    /// Require human validation before marking done (must go through verified state)
+    #[serde(default)]
+    pub requires_validation: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -150,6 +153,16 @@ pub struct CommentParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct MarkCriterionParams {
+    pub id: i64,
+    /// Zero-based index of the acceptance criterion
+    pub index: usize,
+    /// Whether the criterion is met
+    pub met: bool,
+    pub agent: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct HistoryParams {
     pub id: i64,
 }
@@ -184,6 +197,7 @@ impl TicketMcpServer {
             assignee: params.assignee,
             parent_id: params.parent_id,
             project_id: params.project_id,
+            requires_validation: params.requires_validation,
             context: None,
         }) {
             Ok(ticket) => serde_json::to_string_pretty(&ticket).unwrap(),
@@ -405,6 +419,18 @@ impl TicketMcpServer {
         }
     }
 
+    #[tool(description = "Mark an acceptance criterion as passed or failed")]
+    async fn mark_criterion(
+        &self,
+        Parameters(params): Parameters<MarkCriterionParams>,
+    ) -> String {
+        let svc = self.service.lock().unwrap();
+        match svc.mark_criterion(params.id, params.index, params.met, &params.agent) {
+            Ok(ticket) => serde_json::to_string_pretty(&ticket).unwrap(),
+            Err(e) => format_error(e),
+        }
+    }
+
     #[tool(description = "Get history events for a ticket")]
     async fn get_history(&self, Parameters(params): Parameters<HistoryParams>) -> String {
         let svc = self.service.lock().unwrap();
@@ -464,6 +490,10 @@ fn format_error(e: crate::core::error::TicketError) -> String {
 impl ServerHandler for TicketMcpServer {
     fn get_info(&self) -> rmcp::model::ServerInfo {
         rmcp::model::ServerInfo {
+            capabilities: rmcp::model::ServerCapabilities::builder()
+                .enable_tools()
+                .enable_tool_list_changed()
+                .build(),
             instructions: Some("AI agent ticket tracking system".into()),
             ..Default::default()
         }

@@ -630,6 +630,135 @@ def test_delete_ticket(db: str):
     check("delete parent with children blocked", "children" in output.lower())
 
 
+def test_validation_workflow(db: str):
+    """Test requires_validation, verified state, rejection flow, and criterion marking."""
+    print("\n== Validation Workflow ==")
+
+    # Create ticket with --requires-validation
+    t = run(["create", "--title", "Needs review", "--creator", "alpha", "--requires-validation"], db)
+    check("requires_validation set", t["requires_validation"] is True)
+    check("verified_by initially null", t.get("verified_by") is None)
+
+    # Drive to review
+    run(["claim", str(t["id"]), "--agent", "alpha"], db)
+    run(["transition", str(t["id"]), "--to", "in_progress", "--agent", "alpha"], db)
+    run(["transition", str(t["id"]), "--to", "review", "--agent", "alpha"], db)
+
+    # review → done should fail (requires validation)
+    output = run(["transition", str(t["id"]), "--to", "done", "--agent", "alpha"], db, expect_fail=True)
+    check("review→done blocked when requires_validation", "validation" in output.lower())
+
+    # review → verified should succeed
+    t = run(["transition", str(t["id"]), "--to", "verified", "--agent", "reviewer"], db)
+    check("transition to verified", t["state"] == "verified")
+    check("verified_by set", t["verified_by"] == "reviewer")
+
+    # verified → done should succeed
+    t = run(["transition", str(t["id"]), "--to", "done", "--agent", "alpha"], db)
+    check("verified→done succeeds", t["state"] == "done")
+
+    # Check history for verified event
+    history = run(["history", str(t["id"])], db)
+    verified_events = [h for h in history if h["event_type"] == "verified"]
+    check("verified event in history", len(verified_events) == 1)
+
+
+def test_rejection_flow(db: str):
+    """Test review → claimed rejection with reason."""
+    print("\n== Rejection Flow ==")
+
+    run(["create", "--title", "Rejectable", "--creator", "alpha"], db)
+    run(["claim", "1", "--agent", "alpha"], db)
+    run(["transition", "1", "--to", "in_progress", "--agent", "alpha"], db)
+    run(["transition", "1", "--to", "review", "--agent", "alpha"], db)
+
+    # Reject without reason should fail
+    output = run(["transition", "1", "--to", "claimed", "--agent", "reviewer"], db, expect_fail=True)
+    check("rejection requires reason", "reason" in output.lower())
+
+    # Reject with reason should succeed
+    t = run(["transition", "1", "--to", "claimed", "--agent", "reviewer",
+             "--reason", "Missing error handling"], db)
+    check("rejection succeeds with reason", t["state"] == "claimed")
+
+    # Check history for rejected event
+    history = run(["history", "1"], db)
+    rejected = [h for h in history if h["event_type"] == "rejected"]
+    check("rejected event in history", len(rejected) == 1)
+    check("rejected reason in history", rejected[0]["reason"] == "Missing error handling")
+
+    # Can continue working after rejection
+    run(["transition", "1", "--to", "in_progress", "--agent", "alpha"], db)
+    run(["transition", "1", "--to", "review", "--agent", "alpha"], db)
+    t = run(["transition", "1", "--to", "done", "--agent", "reviewer"], db)
+    check("can complete after rejection", t["state"] == "done")
+
+
+def test_no_validation_skip_to_done(db: str):
+    """Test that tickets without requires_validation can go directly to done."""
+    print("\n== No Validation Skip to Done ==")
+
+    t = run(["create", "--title", "Simple task", "--creator", "alpha"], db)
+    check("requires_validation defaults false", t["requires_validation"] is False)
+
+    run(["claim", "1", "--agent", "alpha"], db)
+    run(["transition", "1", "--to", "in_progress", "--agent", "alpha"], db)
+    run(["transition", "1", "--to", "review", "--agent", "alpha"], db)
+    t = run(["transition", "1", "--to", "done", "--agent", "alpha"], db)
+    check("review→done ok without validation", t["state"] == "done")
+
+
+def test_criterion_marking(db: str):
+    """Test acceptance criteria pass/fail marking."""
+    print("\n== Criterion Marking ==")
+
+    run(["create", "--title", "Criterion test", "--creator", "alpha"], db)
+
+    # Add acceptance criteria
+    ctx = json.dumps({
+        "acceptance_criteria": [
+            {"criterion": "Tests pass", "checkable": True},
+            {"criterion": "Docs updated", "checkable": False},
+            {"criterion": "No regressions", "checkable": True},
+        ]
+    })
+    run(["update-context", "1", "--context", ctx, "--agent", "alpha"], db)
+
+    # Mark first criterion as passed
+    t = run(["mark-criterion", "1", "--index", "0", "--met", "true", "--agent", "reviewer"], db)
+    ac = t["context"]["acceptance_criteria"]
+    check("criterion 0 marked met", ac[0]["met"] is True)
+    check("criterion 1 unchanged", ac[1].get("met") is None)
+
+    # Mark second as failed
+    t = run(["mark-criterion", "1", "--index", "1", "--met", "false", "--agent", "reviewer"], db)
+    ac = t["context"]["acceptance_criteria"]
+    check("criterion 0 still met", ac[0]["met"] is True)
+    check("criterion 1 marked not met", ac[1]["met"] is False)
+
+    # Out of range
+    output = run(["mark-criterion", "1", "--index", "10", "--met", "true", "--agent", "a"], db,
+                  expect_fail=True)
+    check("out of range criterion errors", "range" in output.lower() or "immutable" in output.lower())
+
+
+def test_verified_blocked(db: str):
+    """Test verified → blocked → claimed cycle."""
+    print("\n== Verified → Blocked ==")
+
+    run(["create", "--title", "Block from verified", "--creator", "alpha", "--requires-validation"], db)
+    run(["claim", "1", "--agent", "alpha"], db)
+    run(["transition", "1", "--to", "in_progress", "--agent", "alpha"], db)
+    run(["transition", "1", "--to", "review", "--agent", "alpha"], db)
+    run(["transition", "1", "--to", "verified", "--agent", "reviewer"], db)
+
+    t = run(["transition", "1", "--to", "blocked", "--agent", "alpha", "--reason", "waiting on infra"], db)
+    check("verified → blocked", t["state"] == "blocked")
+
+    t = run(["claim", "1", "--agent", "alpha"], db)
+    check("blocked → claimed", t["state"] == "claimed")
+
+
 def test_error_cases(db: str):
     """Test various error conditions."""
     print("\n== Error Cases ==")
@@ -676,6 +805,11 @@ def main():
         test_update_ticket,
         test_delete_ticket,
         test_multi_agent_workflow,
+        test_validation_workflow,
+        test_rejection_flow,
+        test_no_validation_skip_to_done,
+        test_criterion_marking,
+        test_verified_blocked,
         test_error_cases,
     ]
 

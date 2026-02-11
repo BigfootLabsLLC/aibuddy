@@ -12,7 +12,7 @@ pub fn print_banner() {
     println!("  aibuddy --ai-help <section>   Detail for a specific section or command");
     println!();
     println!("Sections: commands, state-machine, concepts");
-    println!("Commands: init, create, list, get, update, delete, claim, release, transition, attach, depend, link, unlink, links, assign, add-tag, remove-tag, children, update-context, comment, comments, history, create-project, list-projects, set-project, serve-mcp, serve");
+    println!("Commands: init, create, list, get, update, delete, claim, release, transition, attach, depend, link, unlink, links, assign, add-tag, remove-tag, children, update-context, mark-criterion, comment, comments, history, create-project, list-projects, set-project, serve-mcp, serve");
 }
 
 /// Print the progressive AI help JSON. If section is None, print the TOC.
@@ -29,7 +29,7 @@ fn print_ai_toc() {
         "tool": "aibuddy",
         "description": "Machine-native ticket system for AI agent coordination",
         "sections": ["commands", "state-machine", "concepts"],
-        "commands": ["init", "create", "list", "get", "update", "delete", "claim", "release", "transition", "attach", "depend", "link", "unlink", "links", "assign", "add-tag", "remove-tag", "children", "update-context", "comment", "comments", "history", "create-project", "list-projects", "set-project", "serve-mcp", "serve"],
+        "commands": ["init", "create", "list", "get", "update", "delete", "claim", "release", "transition", "attach", "depend", "link", "unlink", "links", "assign", "add-tag", "remove-tag", "children", "update-context", "mark-criterion", "comment", "comments", "history", "create-project", "list-projects", "set-project", "serve-mcp", "serve"],
         "usage": "aibuddy --ai-help <section|command>"
     });
     println!("{}", serde_json::to_string_pretty(&toc).unwrap());
@@ -59,6 +59,7 @@ fn print_ai_section(section: &str) {
         "remove-tag" => ai_help_remove_tag(),
         "children" => ai_help_children(),
         "update-context" => ai_help_update_context(),
+        "mark-criterion" => ai_help_mark_criterion(),
         "comment" => ai_help_comment(),
         "comments" => ai_help_comments(),
         "history" => ai_help_history(),
@@ -70,7 +71,7 @@ fn print_ai_section(section: &str) {
         _ => {
             json!({
                 "error": format!("Unknown section: {section}"),
-                "available": ["commands", "state-machine", "concepts", "init", "create", "list", "get", "update", "delete", "claim", "release", "transition", "attach", "depend", "link", "unlink", "links", "assign", "add-tag", "remove-tag", "children", "update-context", "comment", "comments", "history", "create-project", "list-projects", "set-project", "serve-mcp", "serve"]
+                "available": ["commands", "state-machine", "concepts", "init", "create", "list", "get", "update", "delete", "claim", "release", "transition", "attach", "depend", "link", "unlink", "links", "assign", "add-tag", "remove-tag", "children", "update-context", "mark-criterion", "comment", "comments", "history", "create-project", "list-projects", "set-project", "serve-mcp", "serve"]
             })
         }
     };
@@ -101,6 +102,7 @@ fn ai_help_commands() -> serde_json::Value {
             "remove-tag": "Remove a tag from a ticket",
             "children": "List child tickets (direct or full subtree)",
             "update-context": "Update ticket context (append-only structured data)",
+            "mark-criterion": "Mark an acceptance criterion as passed or failed",
             "comment": "Add a comment to a ticket",
             "comments": "List comments on a ticket",
             "history": "Show history events for a ticket",
@@ -122,12 +124,13 @@ fn ai_help_state_machine() -> serde_json::Value {
     json!({
         "schema_version": SCHEMA_VERSION,
         "section": "state-machine",
-        "states": ["open", "claimed", "in_progress", "review", "blocked", "done", "failed"],
+        "states": ["open", "claimed", "in_progress", "review", "verified", "blocked", "done", "failed"],
         "transitions": {
             "open": ["claimed", "blocked"],
             "claimed": ["in_progress", "blocked"],
             "in_progress": ["review", "blocked"],
-            "review": ["done", "failed", "blocked"],
+            "review": ["done", "verified", "claimed", "failed", "blocked"],
+            "verified": ["done", "blocked"],
             "blocked": ["claimed"],
             "done": ["open"],
             "failed": ["open"]
@@ -135,7 +138,11 @@ fn ai_help_state_machine() -> serde_json::Value {
         "notes": [
             "done and failed can be reopened (transition to open), which sets the 'reopened' flag on the ticket",
             "Transitioning to failed requires a reason (--reason is mandatory)",
-            "Any non-terminal state can transition to blocked",
+            "review → done: only allowed if requires_validation is false; otherwise returns validation_required error",
+            "review → verified: allowed when requires_validation is true; sets verified_by to the agent",
+            "review → claimed: rejection flow; requires a reason (--reason is mandatory)",
+            "verified → done: completes the ticket after validation sign-off",
+            "Any non-terminal state (including verified) can transition to blocked",
             "blocked returns to claimed",
             "Dependency check: transition to in_progress is blocked if unresolved dependencies exist",
             "Ownership is tracked in history but NOT enforced — any agent can modify any ticket"
@@ -204,7 +211,8 @@ fn ai_help_create() -> serde_json::Value {
             "--creator": {"type": "string", "required": false, "description": "Agent ID of the creator (optional if identity configured via init)"},
             "--assignee": {"type": "string", "required": false, "description": "Assign to an agent (separate from claimed_by)"},
             "--parent": {"type": "integer", "required": false, "description": "Parent ticket ID (creates subtask)"},
-            "--project": {"type": "string", "required": false, "description": "Project ID or name to assign ticket to"}
+            "--project": {"type": "string", "required": false, "description": "Project ID or name to assign ticket to"},
+            "--requires-validation": {"type": "boolean", "required": false, "description": "Require human validation before marking done (must go through verified state)"}
         },
         "output": "Full ticket JSON object",
         "initial_state": "open"
@@ -283,15 +291,18 @@ fn ai_help_transition() -> serde_json::Value {
         "usage": "aibuddy transition <id> --to <state> --agent <agent> [--reason <reason>]",
         "args": {
             "<id>": {"type": "integer", "required": true, "description": "Ticket ID"},
-            "--to": {"type": "enum", "required": true, "values": ["open", "claimed", "in_progress", "review", "blocked", "done", "failed"], "description": "Target state"},
+            "--to": {"type": "enum", "required": true, "values": ["open", "claimed", "in_progress", "review", "verified", "blocked", "done", "failed"], "description": "Target state"},
             "--agent": {"type": "string", "required": true, "description": "Agent performing the transition"},
-            "--reason": {"type": "string", "required": false, "description": "Reason for the transition (REQUIRED when --to is 'failed')"}
+            "--reason": {"type": "string", "required": false, "description": "Reason for the transition (REQUIRED for failed and rejection)"}
         },
         "output": "Updated ticket JSON object",
         "notes": [
             "Transition must be valid per state machine (use --ai-help state-machine)",
             "Transition to in_progress blocked if ticket has unresolved dependencies",
             "--reason is REQUIRED when transitioning to failed (failure metadata)",
+            "--reason is REQUIRED when transitioning review → claimed (rejection)",
+            "review → done is blocked if ticket has requires_validation=true (must go through verified first)",
+            "review → verified sets verified_by to the agent",
             "Transitioning done/failed → open sets the 'reopened' flag on the ticket",
             "Ownership is not enforced — any agent can transition any ticket"
         ]
@@ -494,6 +505,27 @@ fn ai_help_update_context() -> serde_json::Value {
     })
 }
 
+fn ai_help_mark_criterion() -> serde_json::Value {
+    json!({
+        "schema_version": SCHEMA_VERSION,
+        "command": "mark-criterion",
+        "description": "Mark an acceptance criterion as passed or failed. Updates the criterion's 'met' field in the ticket context.",
+        "usage": "aibuddy mark-criterion <id> --index <n> --met <bool> [--agent <agent>]",
+        "args": {
+            "<id>": {"type": "integer", "required": true, "description": "Ticket ID"},
+            "--index": {"type": "integer", "required": true, "description": "Zero-based index of the acceptance criterion"},
+            "--met": {"type": "boolean", "required": true, "description": "Whether the criterion is met (true = pass, false = fail)"},
+            "--agent": {"type": "string", "required": false, "description": "Agent ID (optional if identity configured via init)"}
+        },
+        "output": "Updated ticket JSON object (includes context with updated criterion)",
+        "notes": [
+            "Acceptance criteria must be set in ticket context first (via update-context)",
+            "Index is zero-based — first criterion is index 0",
+            "Each criterion tracks: criterion (text), checkable (bool), check_command (optional), met (optional bool)"
+        ]
+    })
+}
+
 fn ai_help_comment() -> serde_json::Value {
     json!({
         "schema_version": SCHEMA_VERSION,
@@ -548,6 +580,7 @@ fn ai_help_serve() -> serde_json::Value {
             "/api/tickets": "GET — list tickets (query params: state, priority, claimed_by, creator, assignee, tag, ticket_type)",
             "/api/tickets/:id": "GET — full ticket detail with comments, history, deps, children",
             "/api/tickets/:id/transition": "POST — transition ticket state (body: {to, agent?, reason?})",
+            "/api/tickets/:id/criteria/:index": "POST — mark acceptance criterion (body: {met, agent?})",
             "/api/tickets/:id/comments": "GET/POST — list or add comments (body: {content, agent?})",
             "/api/events": "SSE — live event stream (ticket_updated, comment_added)"
         }
@@ -621,6 +654,7 @@ pub fn print_human_help() {
     println!("        --ticket-type <TYPE>       Ticket type label (default: task)");
     println!("        --priority <PRIORITY>     low | medium | high | critical (default: medium)");
     println!("        --creator <AGENT>         Creator agent ID (required)");
+    println!("        --requires-validation     Require human validation before done");
     println!();
     println!("    list              List tickets with optional filters");
     println!("        --state <STATE>           Filter by state");
@@ -664,14 +698,23 @@ pub fn print_human_help() {
     println!();
     println!("    serve-mcp         Start MCP server over stdio");
     println!();
+    println!("    mark-criterion <ID>  Mark an acceptance criterion as passed/failed");
+    println!("        --index <N>               Zero-based criterion index (required)");
+    println!("        --met <BOOL>              true for pass, false for fail (required)");
+    println!("        --agent <AGENT>           Agent ID");
+    println!();
     println!("STATE MACHINE:");
     println!("    open → claimed → in_progress → review → done | failed");
+    println!("    review → verified → done   (when requires_validation is true)");
+    println!("    review → claimed           (rejection, reason required)");
     println!("    done/failed → open (reopened flag set)");
-    println!("    Any non-terminal state → blocked");
+    println!("    Any non-terminal state (incl. verified) → blocked");
     println!("    blocked → claimed");
     println!();
     println!("NOTES:");
     println!("    --reason is REQUIRED when transitioning to failed");
+    println!("    --reason is REQUIRED when rejecting (review → claimed)");
+    println!("    --requires-validation on create gates review → done (must go through verified)");
     println!("    Ownership is tracked but NOT enforced (any agent can modify any ticket)");
     println!();
     println!("All output is JSON. Errors are structured JSON to stderr.");

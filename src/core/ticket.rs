@@ -9,6 +9,7 @@ pub enum TicketState {
     Claimed,
     InProgress,
     Review,
+    Verified,
     Blocked,
     Done,
     Failed,
@@ -21,6 +22,7 @@ impl TicketState {
             TicketState::Claimed => "claimed",
             TicketState::InProgress => "in_progress",
             TicketState::Review => "review",
+            TicketState::Verified => "verified",
             TicketState::Blocked => "blocked",
             TicketState::Done => "done",
             TicketState::Failed => "failed",
@@ -47,6 +49,7 @@ impl std::str::FromStr for TicketState {
             "claimed" => Ok(TicketState::Claimed),
             "in_progress" => Ok(TicketState::InProgress),
             "review" => Ok(TicketState::Review),
+            "verified" => Ok(TicketState::Verified),
             "blocked" => Ok(TicketState::Blocked),
             "done" => Ok(TicketState::Done),
             "failed" => Ok(TicketState::Failed),
@@ -135,6 +138,8 @@ pub struct AcceptanceCriterion {
     pub checkable: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub met: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -198,6 +203,9 @@ pub struct Ticket {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assignee: Option<String>,
     pub reopened: bool,
+    pub requires_validation: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified_by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -220,6 +228,8 @@ pub struct NewTicket {
     pub assignee: Option<String>,
     pub parent_id: Option<i64>,
     pub project_id: Option<i64>,
+    #[serde(default)]
+    pub requires_validation: bool,
     pub context: Option<TicketContext>,
 }
 

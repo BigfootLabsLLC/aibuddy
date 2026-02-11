@@ -1,7 +1,7 @@
 use chrono::Utc;
 use rusqlite::{params, Connection};
 
-use super::migrations::{SCHEMA_V1, SCHEMA_V2, ADD_PROJECT_ID_COLUMN, INSERT_DEFAULT_PROJECT};
+use super::migrations::{SCHEMA_V1, SCHEMA_V2, ADD_PROJECT_ID_COLUMN, INSERT_DEFAULT_PROJECT, ADD_REQUIRES_VALIDATION_COLUMN, ADD_VERIFIED_BY_COLUMN};
 use super::Storage;
 use crate::core::comment::Comment;
 use crate::core::error::TicketError;
@@ -65,6 +65,16 @@ impl SqliteStorage {
             self.conn.execute_batch(ADD_PROJECT_ID_COLUMN)?;
         }
         self.conn.execute_batch(INSERT_DEFAULT_PROJECT)?;
+
+        // V3: requires_validation and verified_by columns
+        let has_requires_validation: bool = self
+            .conn
+            .prepare("SELECT requires_validation FROM tickets LIMIT 0")
+            .is_ok();
+        if !has_requires_validation {
+            self.conn.execute_batch(ADD_REQUIRES_VALIDATION_COLUMN)?;
+            self.conn.execute_batch(ADD_VERIFIED_BY_COLUMN)?;
+        }
         Ok(())
     }
 
@@ -75,6 +85,7 @@ impl SqliteStorage {
         let created_at_str: String = row.get("created_at")?;
         let updated_at_str: String = row.get("updated_at")?;
         let reopened: i32 = row.get("reopened")?;
+        let requires_validation: i32 = row.get("requires_validation")?;
 
         Ok(Ticket {
             id: row.get("id")?,
@@ -91,6 +102,8 @@ impl SqliteStorage {
             claimed_by: row.get("claimed_by")?,
             assignee: row.get("assignee")?,
             reopened: reopened != 0,
+            requires_validation: requires_validation != 0,
+            verified_by: row.get("verified_by")?,
             parent_id: row.get("parent_id")?,
             project_id: row.get("project_id")?,
             tags: Vec::new(), // populated after query
@@ -117,8 +130,8 @@ impl Storage for SqliteStorage {
             .map(|c| serde_json::to_string(c).unwrap());
 
         self.conn.execute(
-            "INSERT INTO tickets (ticket_type, priority, state, title, description, creator, assignee, parent_id, project_id, context, created_at, updated_at)
-             VALUES (?1, ?2, 'open', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            "INSERT INTO tickets (ticket_type, priority, state, title, description, creator, assignee, parent_id, project_id, requires_validation, context, created_at, updated_at)
+             VALUES (?1, ?2, 'open', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 ticket_type,
                 priority.to_string(),
@@ -128,6 +141,7 @@ impl Storage for SqliteStorage {
                 new_ticket.assignee,
                 new_ticket.parent_id,
                 new_ticket.project_id,
+                new_ticket.requires_validation as i32,
                 context,
                 now,
                 now,
@@ -293,6 +307,18 @@ impl Storage for SqliteStorage {
         let rows = self.conn.execute(
             "UPDATE tickets SET reopened = 1, updated_at = ?1 WHERE id = ?2",
             params![now, id],
+        )?;
+        if rows == 0 {
+            return Err(TicketError::NotFound(id));
+        }
+        Ok(())
+    }
+
+    fn set_verified_by(&self, id: i64, agent: &str) -> Result<(), TicketError> {
+        let now = Utc::now().to_rfc3339();
+        let rows = self.conn.execute(
+            "UPDATE tickets SET verified_by = ?1, updated_at = ?2 WHERE id = ?3",
+            params![agent, now, id],
         )?;
         if rows == 0 {
             return Err(TicketError::NotFound(id));
@@ -683,6 +709,7 @@ mod tests {
                 assignee: None,
                 parent_id: None,
                 project_id: None,
+                requires_validation: false,
                 context: None,
             })
             .unwrap();
@@ -729,6 +756,7 @@ mod tests {
             assignee: None,
             parent_id: None,
             project_id: None,
+            requires_validation: false,
             context: None,
         })
         .unwrap();
@@ -754,6 +782,7 @@ mod tests {
             assignee: None,
             parent_id: None,
             project_id: None,
+            requires_validation: false,
             context: None,
         })
         .unwrap();
@@ -783,6 +812,7 @@ mod tests {
             assignee: None,
             parent_id: None,
             project_id: None,
+            requires_validation: false,
             context: None,
         })
         .unwrap();
@@ -811,6 +841,7 @@ mod tests {
             assignee: None,
             parent_id: None,
             project_id: None,
+            requires_validation: false,
             context: None,
         })
         .unwrap();
@@ -842,6 +873,7 @@ mod tests {
             assignee: None,
             parent_id: None,
             project_id: None,
+            requires_validation: false,
             context: None,
         })
         .unwrap();
@@ -854,6 +886,7 @@ mod tests {
             assignee: None,
             parent_id: None,
             project_id: None,
+            requires_validation: false,
             context: None,
         })
         .unwrap();
@@ -894,6 +927,7 @@ mod tests {
             assignee: None,
             parent_id: None,
             project_id: None,
+            requires_validation: false,
             context: None,
         })
         .unwrap();
@@ -906,6 +940,7 @@ mod tests {
             assignee: None,
             parent_id: None,
             project_id: None,
+            requires_validation: false,
             context: None,
         })
         .unwrap();
@@ -935,6 +970,7 @@ mod tests {
             assignee: None,
             parent_id: None,
             project_id: None,
+            requires_validation: false,
             context: None,
         })
         .unwrap();
@@ -955,6 +991,7 @@ mod tests {
             assignee: None,
             parent_id: None,
             project_id: None,
+            requires_validation: false,
             context: None,
         })
         .unwrap();
@@ -979,6 +1016,7 @@ mod tests {
             assignee: None,
             parent_id: None,
             project_id: None,
+            requires_validation: false,
             context: None,
         })
         .unwrap();
@@ -1049,6 +1087,7 @@ mod tests {
                 assignee: None,
                 parent_id: None,
                 project_id: None,
+                requires_validation: false,
                 context: None,
             })
             .unwrap();
@@ -1063,6 +1102,7 @@ mod tests {
             assignee: None,
             parent_id: Some(parent.id),
             project_id: None,
+            requires_validation: false,
             context: None,
         })
         .unwrap();
@@ -1075,6 +1115,7 @@ mod tests {
             assignee: None,
             parent_id: Some(parent.id),
             project_id: None,
+            requires_validation: false,
             context: None,
         })
         .unwrap();
@@ -1089,6 +1130,7 @@ mod tests {
             assignee: None,
             parent_id: Some(2), // child of Task 1
             project_id: None,
+            requires_validation: false,
             context: None,
         })
         .unwrap();
@@ -1121,6 +1163,7 @@ mod tests {
                 assignee: None,
                 parent_id,
                 project_id: None,
+                requires_validation: false,
                 context: None,
             });
             if i <= 5 {
@@ -1140,6 +1183,7 @@ mod tests {
                 assignee: None,
                 parent_id,
                 project_id: None,
+                requires_validation: false,
                 context: None,
             })
             .unwrap_err();
@@ -1158,6 +1202,7 @@ mod tests {
             assignee: None,
             parent_id: None,
             project_id: None,
+            requires_validation: false,
             context: None,
         })
         .unwrap();
@@ -1170,6 +1215,7 @@ mod tests {
             assignee: None,
             parent_id: None,
             project_id: None,
+            requires_validation: false,
             context: None,
         })
         .unwrap();
@@ -1217,6 +1263,7 @@ mod tests {
                 assignee: None,
                 parent_id: None,
                 project_id: None,
+                requires_validation: false,
                 context: None,
             })
             .unwrap();
@@ -1255,6 +1302,7 @@ mod tests {
                 assignee: None,
                 parent_id: None,
                 project_id: None,
+                requires_validation: false,
                 context: None,
             })
             .unwrap();
@@ -1284,6 +1332,7 @@ mod tests {
             assignee: None,
             parent_id: None,
             project_id: None,
+            requires_validation: false,
             context: None,
         })
         .unwrap();
@@ -1305,6 +1354,7 @@ mod tests {
             assignee: None,
             parent_id: None,
             project_id: None,
+            requires_validation: false,
             context: None,
         })
         .unwrap();
@@ -1317,6 +1367,7 @@ mod tests {
             assignee: None,
             parent_id: Some(1),
             project_id: None,
+            requires_validation: false,
             context: None,
         })
         .unwrap();
@@ -1337,6 +1388,7 @@ mod tests {
             assignee: None,
             parent_id: None,
             project_id: None,
+            requires_validation: false,
             context: None,
         })
         .unwrap();
@@ -1379,11 +1431,186 @@ mod tests {
             assignee: None,
             parent_id: None,
             project_id: None,
+            requires_validation: false,
             context: None,
         })
         .unwrap();
 
         let id = svc.attach_artifact(1, "log", "some log output", "a").unwrap();
         assert_eq!(id, 1);
+    }
+
+    #[test]
+    fn validation_required_blocks_done() {
+        let svc = test_service();
+        svc.create_ticket(NewTicket {
+            title: "Needs validation".into(),
+            description: None,
+            ticket_type: None,
+            priority: None,
+            creator: "a".into(),
+            assignee: None,
+            parent_id: None,
+            project_id: None,
+            requires_validation: true,
+            context: None,
+        })
+        .unwrap();
+
+        // Move to review
+        svc.claim_ticket(1, "a").unwrap();
+        svc.transition_ticket(1, TicketState::InProgress, "a", None).unwrap();
+        svc.transition_ticket(1, TicketState::Review, "a", None).unwrap();
+
+        // review → done should fail (requires validation)
+        let err = svc.transition_ticket(1, TicketState::Done, "a", None).unwrap_err();
+        assert!(matches!(err, TicketError::ValidationRequired(1)));
+
+        // review → verified should succeed
+        let t = svc.transition_ticket(1, TicketState::Verified, "reviewer", None).unwrap();
+        assert_eq!(t.state, TicketState::Verified);
+        assert_eq!(t.verified_by.as_deref(), Some("reviewer"));
+
+        // verified → done should succeed
+        let t = svc.transition_ticket(1, TicketState::Done, "a", None).unwrap();
+        assert_eq!(t.state, TicketState::Done);
+    }
+
+    #[test]
+    fn no_validation_required_allows_done() {
+        let svc = test_service();
+        svc.create_ticket(NewTicket {
+            title: "No validation needed".into(),
+            description: None,
+            ticket_type: None,
+            priority: None,
+            creator: "a".into(),
+            assignee: None,
+            parent_id: None,
+            project_id: None,
+            requires_validation: false,
+            context: None,
+        })
+        .unwrap();
+
+        svc.claim_ticket(1, "a").unwrap();
+        svc.transition_ticket(1, TicketState::InProgress, "a", None).unwrap();
+        svc.transition_ticket(1, TicketState::Review, "a", None).unwrap();
+
+        // review → done should succeed (no validation required)
+        let t = svc.transition_ticket(1, TicketState::Done, "a", None).unwrap();
+        assert_eq!(t.state, TicketState::Done);
+    }
+
+    #[test]
+    fn rejection_requires_reason() {
+        let svc = test_service();
+        svc.create_ticket(NewTicket {
+            title: "T".into(),
+            description: None,
+            ticket_type: None,
+            priority: None,
+            creator: "a".into(),
+            assignee: None,
+            parent_id: None,
+            project_id: None,
+            requires_validation: false,
+            context: None,
+        })
+        .unwrap();
+
+        svc.claim_ticket(1, "a").unwrap();
+        svc.transition_ticket(1, TicketState::InProgress, "a", None).unwrap();
+        svc.transition_ticket(1, TicketState::Review, "a", None).unwrap();
+
+        // review → claimed without reason should fail
+        let err = svc.transition_ticket(1, TicketState::Claimed, "reviewer", None).unwrap_err();
+        assert!(matches!(err, TicketError::RejectionReasonRequired));
+
+        // review → claimed with reason should succeed
+        let t = svc.transition_ticket(1, TicketState::Claimed, "reviewer", Some("needs fixes")).unwrap();
+        assert_eq!(t.state, TicketState::Claimed);
+
+        // Check history records rejection
+        let history = svc.get_history(1).unwrap();
+        let rejected = history.iter().find(|h| h.event_type == "rejected").unwrap();
+        assert_eq!(rejected.reason.as_deref(), Some("needs fixes"));
+    }
+
+    #[test]
+    fn mark_criterion_pass_fail() {
+        use crate::core::ticket::{AcceptanceCriterion, TicketContext};
+
+        let svc = test_service();
+        svc.create_ticket(NewTicket {
+            title: "T".into(),
+            description: None,
+            ticket_type: None,
+            priority: None,
+            creator: "a".into(),
+            assignee: None,
+            parent_id: None,
+            project_id: None,
+            requires_validation: false,
+            context: None,
+        })
+        .unwrap();
+
+        // Add acceptance criteria via context
+        let ctx = TicketContext {
+            acceptance_criteria: vec![
+                AcceptanceCriterion { criterion: "Tests pass".into(), checkable: true, check_command: None, met: None },
+                AcceptanceCriterion { criterion: "Docs updated".into(), checkable: false, check_command: None, met: None },
+            ],
+            ..Default::default()
+        };
+        svc.update_context(1, ctx, "a").unwrap();
+
+        // Mark first criterion as met
+        let t = svc.mark_criterion(1, 0, true, "reviewer").unwrap();
+        let ac = &t.context.as_ref().unwrap().acceptance_criteria;
+        assert_eq!(ac[0].met, Some(true));
+        assert_eq!(ac[1].met, None);
+
+        // Mark second criterion as not met
+        let t = svc.mark_criterion(1, 1, false, "reviewer").unwrap();
+        let ac = &t.context.as_ref().unwrap().acceptance_criteria;
+        assert_eq!(ac[0].met, Some(true));
+        assert_eq!(ac[1].met, Some(false));
+
+        // Out of range should error
+        let err = svc.mark_criterion(1, 5, true, "a").unwrap_err();
+        assert!(matches!(err, TicketError::ContextImmutable(_)));
+    }
+
+    #[test]
+    fn verified_to_blocked_and_back() {
+        let svc = test_service();
+        svc.create_ticket(NewTicket {
+            title: "T".into(),
+            description: None,
+            ticket_type: None,
+            priority: None,
+            creator: "a".into(),
+            assignee: None,
+            parent_id: None,
+            project_id: None,
+            requires_validation: true,
+            context: None,
+        })
+        .unwrap();
+
+        svc.claim_ticket(1, "a").unwrap();
+        svc.transition_ticket(1, TicketState::InProgress, "a", None).unwrap();
+        svc.transition_ticket(1, TicketState::Review, "a", None).unwrap();
+        svc.transition_ticket(1, TicketState::Verified, "reviewer", None).unwrap();
+
+        // verified → blocked
+        let t = svc.transition_ticket(1, TicketState::Blocked, "a", Some("external dep")).unwrap();
+        assert_eq!(t.state, TicketState::Blocked);
+
+        // blocked → claimed
+        let t = svc.claim_ticket(1, "a").unwrap();
+        assert_eq!(t.state, TicketState::Claimed);
     }
 }

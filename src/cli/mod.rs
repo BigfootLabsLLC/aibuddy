@@ -63,6 +63,9 @@ pub enum Command {
         /// Project ID or name to assign the ticket to
         #[arg(long)]
         project: Option<String>,
+        /// Require human validation before done (must go through verified state)
+        #[arg(long)]
+        requires_validation: bool,
     },
     /// List tickets with optional filters
     List {
@@ -282,6 +285,20 @@ pub enum Command {
     Comments {
         /// Ticket ID
         id: i64,
+    },
+    /// Mark an acceptance criterion as passed or failed
+    MarkCriterion {
+        /// Ticket ID
+        id: i64,
+        /// Zero-based index of the criterion
+        #[arg(long)]
+        index: usize,
+        /// Whether the criterion is met (true = pass, false = fail)
+        #[arg(long)]
+        met: String,
+        /// Agent ID (optional if identity configured via `init`)
+        #[arg(long)]
+        agent: Option<String>,
     },
     /// Show history for a ticket
     History {

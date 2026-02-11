@@ -38,7 +38,7 @@ pub async fn serve_web(db_path: &str, port: u16) -> Result<()> {
         .route("/", axum::routing::get(pages::index_page))
         .route("/tickets/{id}", axum::routing::get(pages::ticket_page))
         .route("/api/health", axum::routing::get(health))
-        .route("/api/tickets", axum::routing::get(api::list_tickets))
+        .route("/api/tickets", axum::routing::get(api::list_tickets).post(api::create_ticket))
         .route("/api/tickets/{id}", axum::routing::get(api::get_ticket))
         .route(
             "/api/tickets/{id}/transition",
@@ -47,6 +47,10 @@ pub async fn serve_web(db_path: &str, port: u16) -> Result<()> {
         .route(
             "/api/tickets/{id}/comments",
             axum::routing::get(api::get_comments).post(api::add_comment),
+        )
+        .route(
+            "/api/tickets/{id}/criteria/{index}",
+            axum::routing::post(api::mark_criterion),
         )
         .route(
             "/api/tickets/{id}/history",

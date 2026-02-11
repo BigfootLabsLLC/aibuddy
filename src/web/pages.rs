@@ -51,6 +51,7 @@ main { padding:24px; max-width:1200px; margin:0 auto; }
 .state-in_progress { background:rgba(240,136,62,0.15); color:var(--orange); }
 .state-review { background:rgba(188,140,255,0.15); color:var(--purple); }
 .state-blocked { background:rgba(248,81,73,0.15); color:var(--red); }
+.state-verified { background:rgba(63,185,80,0.15); color:var(--green); border:1px solid var(--green); }
 .state-done { background:rgba(63,185,80,0.15); color:var(--green); }
 .state-failed { background:rgba(248,81,73,0.15); color:var(--red); }
 .empty { text-align:center; color:var(--text2); padding:48px; }
@@ -60,13 +61,27 @@ main { padding:24px; max-width:1200px; margin:0 auto; }
 .stat { font-size:12px; color:var(--text2); }
 .stat strong { color:var(--text); }
 .parent-badge { font-size:11px; color:var(--text2); }
+.modal-overlay { display:none; position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:100; align-items:center; justify-content:center; }
+.modal-overlay.open { display:flex; }
+.modal { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:24px; width:480px; max-width:90vw; }
+.modal h2 { font-size:16px; margin-bottom:16px; }
+.modal label { font-size:12px; color:var(--text2); display:block; margin-top:10px; margin-bottom:2px; }
+.modal input, .modal textarea, .modal select { width:100%; background:var(--bg); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:8px; font-family:inherit; font-size:13px; }
+.modal input:focus, .modal textarea:focus, .modal select:focus { border-color:var(--accent); outline:none; }
+.modal textarea { resize:vertical; min-height:60px; }
+.modal-actions { display:flex; gap:8px; justify-content:flex-end; margin-top:16px; }
+.btn { background:var(--accent); color:#fff; border:none; border-radius:6px; padding:8px 16px; font-size:13px; cursor:pointer; font-weight:600; }
+.btn:hover { opacity:0.9; }
+.btn-ghost { background:transparent; color:var(--text2); border:1px solid var(--border); }
+.btn-ghost:hover { border-color:var(--text); color:var(--text); }
 </style>
 </head>
 <body>
 <header>
   <h1>aibuddy <span>tickets</span></h1>
-  <div style="display:flex;align-items:center;font-size:13px;color:var(--text2)">
-    live<span id="live-dot"></span>
+  <div style="display:flex;align-items:center;gap:16px">
+    <button class="btn" onclick="openCreate()">+ New ticket</button>
+    <span style="font-size:13px;color:var(--text2)">live<span id="live-dot"></span></span>
   </div>
 </header>
 <div class="filters">
@@ -75,6 +90,7 @@ main { padding:24px; max-width:1200px; margin:0 auto; }
     <select id="f-state"><option value="">All</option>
     <option value="open">open</option><option value="claimed">claimed</option>
     <option value="in_progress">in_progress</option><option value="review">review</option>
+    <option value="verified">verified</option>
     <option value="blocked">blocked</option><option value="done">done</option>
     <option value="failed">failed</option></select>
   </div>
@@ -96,14 +112,70 @@ main { padding:24px; max-width:1200px; margin:0 auto; }
     <label>Grouping</label>
     <select id="f-parent"><option value="">All tickets</option><option value="root">Top-level only</option></select>
   </div>
+  <div style="margin-left:auto;display:flex;gap:12px;align-items:center">
+    <div class="filter-group">
+      <label>Sort by</label>
+      <select id="f-sort">
+        <option value="id">ID</option><option value="status">Status</option>
+        <option value="priority">Priority</option><option value="title">Title</option>
+        <option value="type">Type</option>
+      </select>
+    </div>
+    <button id="sort-dir" style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px 10px;font-size:13px;cursor:pointer;margin-top:14px" title="Toggle sort direction">&#9650;</button>
+  </div>
 </div>
 <main>
   <div class="stats" id="stats"></div>
   <div class="ticket-list" id="ticket-list"></div>
 </main>
+<div class="modal-overlay" id="create-modal" onclick="if(event.target===this)closeCreate()">
+  <div class="modal">
+    <h2>New ticket</h2>
+    <label>Title</label>
+    <input id="c-title" placeholder="What needs doing?">
+    <label>Description</label>
+    <textarea id="c-desc" placeholder="Details (optional)"></textarea>
+    <div style="display:flex;gap:12px">
+      <div style="flex:1"><label>Type</label>
+        <select id="c-type"><option value="task">task</option><option value="bug">bug</option><option value="feature">feature</option><option value="enhancement">enhancement</option></select>
+      </div>
+      <div style="flex:1"><label>Priority</label>
+        <select id="c-priority"><option value="medium">medium</option><option value="low">low</option><option value="high">high</option><option value="critical">critical</option></select>
+      </div>
+    </div>
+    <div style="display:flex;gap:12px">
+      <div style="flex:1"><label>Parent ticket ID</label><input id="c-parent" type="number" placeholder="(optional)"></div>
+      <div style="flex:1"><label>Project</label><select id="c-project"><option value="">None</option></select></div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" onclick="closeCreate()">Cancel</button>
+      <button class="btn" id="c-submit" onclick="submitCreate()">Create</button>
+    </div>
+  </div>
+</div>
 <script>
 const $ = s => document.querySelector(s);
 let allTickets = [];
+let sortAsc = true;
+
+const PRIORITY_ORDER = {critical:0, high:1, medium:2, low:3};
+const STATE_ORDER = {open:0, claimed:1, in_progress:2, review:3, verified:4, blocked:5, done:6, failed:7};
+
+function sortTickets(tickets) {
+  const field = $('#f-sort').value;
+  const dir = sortAsc ? 1 : -1;
+  return [...tickets].sort((a, b) => {
+    let cmp = 0;
+    switch (field) {
+      case 'id': cmp = a.id - b.id; break;
+      case 'status': cmp = (STATE_ORDER[a.state] ?? 99) - (STATE_ORDER[b.state] ?? 99); break;
+      case 'priority': cmp = (PRIORITY_ORDER[a.priority] ?? 99) - (PRIORITY_ORDER[b.priority] ?? 99); break;
+      case 'title': cmp = (a.title || '').localeCompare(b.title || ''); break;
+      case 'type': cmp = (a.ticket_type || '').localeCompare(b.ticket_type || ''); break;
+    }
+    return cmp === 0 ? (a.id - b.id) * dir : cmp * dir;
+  });
+}
 
 function buildUrl() {
   const p = new URLSearchParams();
@@ -127,7 +199,7 @@ function filterClient(tickets) {
 
 function renderTickets(tickets) {
   allTickets = tickets;
-  const filtered = filterClient(tickets);
+  const filtered = sortTickets(filterClient(tickets));
   const list = $('#ticket-list');
 
   // Stats
@@ -215,6 +287,49 @@ loadProjects();
 ['f-state','f-type','f-priority','f-project'].forEach(id =>
   $('#'+id).addEventListener('change', refresh));
 $('#f-parent').addEventListener('change', () => renderTickets(allTickets));
+$('#f-sort').addEventListener('change', () => renderTickets(allTickets));
+$('#sort-dir').addEventListener('click', () => {
+  sortAsc = !sortAsc;
+  $('#sort-dir').innerHTML = sortAsc ? '&#9650;' : '&#9660;';
+  renderTickets(allTickets);
+});
+
+// Create ticket modal
+function openCreate() {
+  $('#create-modal').classList.add('open');
+  const pSel = $('#c-project');
+  if (pSel.options.length <= 1) {
+    fetch('/api/projects').then(r=>r.json()).then(projects => {
+      projects.forEach(p => { const o=document.createElement('option'); o.value=p.id; o.textContent=p.name; pSel.appendChild(o); });
+    }).catch(()=>{});
+  }
+  setTimeout(() => $('#c-title').focus(), 50);
+}
+function closeCreate() { $('#create-modal').classList.remove('open'); }
+async function submitCreate() {
+  const title = $('#c-title').value.trim();
+  if (!title) { $('#c-title').focus(); return; }
+  const body = { title: title };
+  const desc = $('#c-desc').value.trim();
+  if (desc) body.description = desc;
+  body.ticket_type = $('#c-type').value;
+  body.priority = $('#c-priority').value;
+  const parent = $('#c-parent').value;
+  if (parent) body.parent_id = parseInt(parent);
+  const project = $('#c-project').value;
+  if (project) body.project_id = parseInt(project);
+  try {
+    const r = await fetch('/api/tickets', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) });
+    if (r.ok) {
+      closeCreate();
+      $('#c-title').value=''; $('#c-desc').value=''; $('#c-parent').value='';
+      refresh();
+    } else {
+      const err = await r.json();
+      alert('Error: ' + (err.error || 'Unknown error'));
+    }
+  } catch(e) { alert('Network error'); }
+}
 
 // SSE for live updates
 const evtSource = new EventSource('/api/events');
@@ -265,6 +380,7 @@ main { padding:24px; max-width:900px; margin:0 auto; }
 .state-in_progress { background:rgba(240,136,62,0.15); color:var(--orange); }
 .state-review { background:rgba(188,140,255,0.15); color:var(--purple); }
 .state-blocked { background:rgba(248,81,73,0.15); color:var(--red); }
+.state-verified { background:rgba(63,185,80,0.15); color:var(--green); border:1px solid var(--green); }
 .state-done { background:rgba(63,185,80,0.15); color:var(--green); }
 .state-failed { background:rgba(248,81,73,0.15); color:var(--red); }
 .priority-badge { font-size:11px; border-radius:12px; padding:2px 8px; font-weight:600; }
@@ -361,6 +477,8 @@ function render(t) {
     <div class="field"><span class="field-label">Assignee</span><span class="field-value">${t.assignee ? esc(t.assignee) : '<span style="color:var(--text2)">—</span>'}</span></div>
     <div class="field"><span class="field-label">Project</span><span class="field-value">${t.project_id ? '#' + t.project_id : '<span style="color:var(--text2)">—</span>'}</span></div>
     <div class="field"><span class="field-label">Reopened</span><span class="field-value">${t.reopened ? 'yes' : 'no'}</span></div>
+    <div class="field"><span class="field-label">Validation</span><span class="field-value">${t.requires_validation ? '<span style="color:var(--purple);font-weight:600">required</span>' : 'not required'}</span></div>
+    ${t.verified_by ? `<div class="field"><span class="field-label">Verified by</span><span class="field-value">${esc(t.verified_by)}</span></div>` : ''}
     <div class="field"><span class="field-label">Created</span><span class="field-value">${fmtTime(t.created_at)}</span></div>
     <div class="field"><span class="field-label">Updated</span><span class="field-value">${fmtTime(t.updated_at)}</span></div>`;
 
@@ -393,14 +511,49 @@ function render(t) {
     html += `<div class="section"><h3>Context</h3><div class="context-block">${esc(JSON.stringify(t.context, null, 2))}</div></div>`;
   }
 
-  // Validation workflow — show when ticket is in review
+  // Acceptance criteria
+  if (t.context && t.context.acceptance_criteria && t.context.acceptance_criteria.length) {
+    html += `<div class="section"><h3>Acceptance Criteria</h3>`;
+    t.context.acceptance_criteria.forEach((ac, idx) => {
+      const status = ac.met === true ? '&#x2705;' : ac.met === false ? '&#x274C;' : '&#x2B1C;';
+      html += `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border);font-size:13px">
+        <span style="font-size:16px">${status}</span>
+        <span style="flex:1">${esc(ac.criterion)}</span>
+        <button class="btn" style="padding:4px 8px;font-size:11px;background:var(--green)" onclick="markCriterion(${idx},true)">Pass</button>
+        <button class="btn" style="padding:4px 8px;font-size:11px;background:var(--red)" onclick="markCriterion(${idx},false)">Fail</button>
+      </div>`;
+    });
+    html += `</div>`;
+  }
+
+  // Validation workflow — show when ticket is in review or verified
   if (t.state === 'review') {
-    html += `<div class="validation-section"><h3>Human Validation</h3>
-      <p style="font-size:13px;color:var(--text2);margin-bottom:8px">This ticket is awaiting review. Approve to mark done, or fail with a reason.</p>
+    html += `<div class="validation-section"><h3>Human Validation</h3>`;
+    if (t.requires_validation) {
+      html += `<p style="font-size:13px;color:var(--text2);margin-bottom:8px">This ticket requires validation. Verify to approve, reject to send back, or fail.</p>
+      <div class="validation-actions">
+        <button class="btn btn-success" onclick="verify()">Verify</button>
+        <textarea id="reject-reason" placeholder="Reason for rejection (required)..."></textarea>
+        <button class="btn" style="background:var(--yellow);color:#000" onclick="reject()">Reject</button>
+        <textarea id="fail-reason" placeholder="Reason for failure (required)..."></textarea>
+        <button class="btn btn-danger" onclick="failValidation()">Fail</button>
+      </div>`;
+    } else {
+      html += `<p style="font-size:13px;color:var(--text2);margin-bottom:8px">This ticket is awaiting review. Approve to mark done, reject to send back, or fail.</p>
       <div class="validation-actions">
         <button class="btn btn-success" onclick="approve()">Approve</button>
+        <textarea id="reject-reason" placeholder="Reason for rejection (required)..."></textarea>
+        <button class="btn" style="background:var(--yellow);color:#000" onclick="reject()">Reject</button>
         <textarea id="fail-reason" placeholder="Reason for failure (required)..."></textarea>
-        <button class="btn btn-danger" onclick="failValidation()">Fail Validation</button>
+        <button class="btn btn-danger" onclick="failValidation()">Fail</button>
+      </div>`;
+    }
+    html += `</div>`;
+  } else if (t.state === 'verified') {
+    html += `<div class="validation-section"><h3>Verified</h3>
+      <p style="font-size:13px;color:var(--text2);margin-bottom:8px">This ticket has been verified${t.verified_by ? ' by ' + esc(t.verified_by) : ''}. Mark as done to complete.</p>
+      <div class="validation-actions">
+        <button class="btn btn-success" onclick="approve()">Mark Done</button>
       </div>
     </div>`;
   }
@@ -460,6 +613,26 @@ async function approve() {
   load();
 }
 
+async function verify() {
+  await fetch('/api/tickets/' + ticketId + '/transition', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ to: 'verified', agent: 'human' })
+  });
+  load();
+}
+
+async function reject() {
+  const reason = document.getElementById('reject-reason').value.trim();
+  if (!reason) { alert('A reason is required to reject.'); return; }
+  await fetch('/api/tickets/' + ticketId + '/transition', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ to: 'claimed', agent: 'human', reason: reason })
+  });
+  load();
+}
+
 async function failValidation() {
   const reason = document.getElementById('fail-reason').value.trim();
   if (!reason) { alert('A reason is required to fail validation.'); return; }
@@ -467,6 +640,15 @@ async function failValidation() {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({ to: 'failed', agent: 'human', reason: reason })
+  });
+  load();
+}
+
+async function markCriterion(index, met) {
+  await fetch('/api/tickets/' + ticketId + '/criteria/' + index, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ met: met, agent: 'human' })
   });
   load();
 }

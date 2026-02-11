@@ -169,6 +169,16 @@ impl<S: Storage> TicketService<S> {
             return Err(TicketError::ReasonRequired);
         }
 
+        // Review → Done: blocked if requires_validation
+        if ticket.state == TicketState::Review && to == TicketState::Done && ticket.requires_validation {
+            return Err(TicketError::ValidationRequired(id));
+        }
+
+        // Review → Claimed (rejection): require reason
+        if ticket.state == TicketState::Review && to == TicketState::Claimed && reason.is_none() {
+            return Err(TicketError::RejectionReasonRequired);
+        }
+
         // Check dependencies when moving to in_progress
         if to == TicketState::InProgress {
             let deps = self.storage.get_dependencies(id)?;
@@ -182,6 +192,8 @@ impl<S: Storage> TicketService<S> {
 
         let from_state = ticket.state;
         let is_reopen = from_state.is_terminal() && to == TicketState::Open;
+        let is_rejection = from_state == TicketState::Review && to == TicketState::Claimed;
+        let is_verification = to == TicketState::Verified;
 
         let claimed_by = if to == TicketState::Open {
             None
@@ -195,10 +207,19 @@ impl<S: Storage> TicketService<S> {
             self.storage.mark_reopened(id)?;
         }
 
+        // Set verified_by when transitioning to Verified
+        if is_verification {
+            self.storage.set_verified_by(id, agent)?;
+        }
+
         let event_type = if is_reopen {
             "reopened"
         } else if to == TicketState::Failed {
             "failed"
+        } else if is_rejection {
+            "rejected"
+        } else if is_verification {
+            "verified"
         } else {
             "transition"
         };
@@ -206,6 +227,11 @@ impl<S: Storage> TicketService<S> {
         let data = if to == TicketState::Failed {
             Some(serde_json::json!({
                 "failed_by": agent,
+                "reason": reason,
+            }))
+        } else if is_rejection {
+            Some(serde_json::json!({
+                "rejected_by": agent,
                 "reason": reason,
             }))
         } else {
@@ -222,8 +248,8 @@ impl<S: Storage> TicketService<S> {
             data,
         })?;
 
-        // Re-fetch to get updated reopened flag
-        if is_reopen {
+        // Re-fetch to get updated fields (reopened flag, verified_by)
+        if is_reopen || is_verification {
             return self.storage.get_ticket(id);
         }
 
@@ -443,6 +469,39 @@ impl<S: Storage> TicketService<S> {
     pub fn get_comments(&self, ticket_id: i64) -> Result<Vec<Comment>, TicketError> {
         self.storage.get_ticket(ticket_id)?;
         self.storage.get_comments(ticket_id)
+    }
+
+    pub fn mark_criterion(
+        &self,
+        ticket_id: i64,
+        criterion_index: usize,
+        met: bool,
+        agent: &str,
+    ) -> Result<Ticket, TicketError> {
+        let ticket = self.storage.get_ticket(ticket_id)?;
+        let mut ctx = ticket.context.unwrap_or_default();
+        if criterion_index >= ctx.acceptance_criteria.len() {
+            return Err(TicketError::ContextImmutable(format!(
+                "criterion index {} out of range ({})",
+                criterion_index,
+                ctx.acceptance_criteria.len()
+            )));
+        }
+        ctx.acceptance_criteria[criterion_index].met = Some(met);
+        self.storage.update_context(ticket_id, &ctx)?;
+        self.storage.append_history(NewHistoryEvent {
+            ticket_id,
+            event_type: "criterion_marked".into(),
+            agent_id: Some(agent.into()),
+            from_state: None,
+            to_state: None,
+            reason: None,
+            data: Some(serde_json::json!({
+                "criterion_index": criterion_index,
+                "met": met,
+            })),
+        })?;
+        self.storage.get_ticket(ticket_id)
     }
 
     pub fn get_dependencies(&self, ticket_id: i64) -> Result<Vec<i64>, TicketError> {

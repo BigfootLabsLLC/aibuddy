@@ -86,3 +86,9 @@ pub const ADD_PROJECT_ID_COLUMN: &str =
 
 pub const INSERT_DEFAULT_PROJECT: &str =
     "INSERT OR IGNORE INTO projects (id, name, description, created_at, updated_at) VALUES (1, 'default', 'Default project', datetime('now'), datetime('now'))";
+
+pub const ADD_REQUIRES_VALIDATION_COLUMN: &str =
+    "ALTER TABLE tickets ADD COLUMN requires_validation INTEGER NOT NULL DEFAULT 0";
+
+pub const ADD_VERIFIED_BY_COLUMN: &str =
+    "ALTER TABLE tickets ADD COLUMN verified_by TEXT";

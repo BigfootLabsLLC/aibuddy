@@ -33,6 +33,8 @@ pub trait Storage {
 
     fn set_assignee(&self, id: i64, assignee: Option<&str>) -> Result<(), TicketError>;
 
+    fn set_verified_by(&self, id: i64, agent: &str) -> Result<(), TicketError>;
+
     fn update_context(&self, id: i64, context: &TicketContext) -> Result<(), TicketError>;
 
     fn add_tag(&self, ticket_id: i64, tag: &str) -> Result<(), TicketError>;

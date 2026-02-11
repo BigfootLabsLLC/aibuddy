@@ -222,6 +222,37 @@ pub async fn get_dependencies(
     Ok(Json(json!(deps)))
 }
 
+#[derive(Deserialize)]
+pub struct MarkCriterionBody {
+    pub met: bool,
+    pub agent: Option<String>,
+}
+
+pub async fn mark_criterion(
+    State(state): State<AppState>,
+    Path((id, index)): Path<(i64, usize)>,
+    Json(body): Json<MarkCriterionBody>,
+) -> ApiResult<serde_json::Value> {
+    let agent = body.agent.as_deref().unwrap_or("human");
+    let ticket = {
+        let service = state.service.lock().unwrap();
+        service
+            .mark_criterion(id, index, body.met, agent)
+            .map_err(service_err)?
+    };
+
+    let _ = state.events_tx.send(super::sse::SseEvent {
+        event_type: "ticket_updated".into(),
+        data: json!({
+            "id": ticket.id,
+            "state": ticket.state,
+            "title": ticket.title,
+        }),
+    });
+
+    Ok(Json(serde_json::to_value(&ticket).unwrap()))
+}
+
 pub async fn get_children(
     State(state): State<AppState>,
     Path(id): Path<i64>,
@@ -229,6 +260,57 @@ pub async fn get_children(
     let service = state.service.lock().unwrap();
     let children = service.get_children(id).map_err(service_err)?;
     Ok(Json(json!(children)))
+}
+
+#[derive(Deserialize)]
+pub struct CreateBody {
+    pub title: String,
+    pub description: Option<String>,
+    pub ticket_type: Option<String>,
+    pub priority: Option<String>,
+    pub parent_id: Option<i64>,
+    pub project_id: Option<i64>,
+}
+
+pub async fn create_ticket(
+    State(state): State<AppState>,
+    Json(body): Json<CreateBody>,
+) -> ApiResult<serde_json::Value> {
+    let priority = body
+        .priority
+        .as_deref()
+        .map(|s| s.parse().map_err(|e: String| e))
+        .transpose()
+        .map_err(service_err)?;
+
+    let ticket = {
+        let service = state.service.lock().unwrap();
+        service
+            .create_ticket(crate::core::ticket::NewTicket {
+                title: body.title,
+                description: body.description,
+                ticket_type: body.ticket_type,
+                priority,
+                creator: "human".into(),
+                assignee: None,
+                parent_id: body.parent_id,
+                project_id: body.project_id,
+                requires_validation: false,
+                context: None,
+            })
+            .map_err(service_err)?
+    };
+
+    let _ = state.events_tx.send(super::sse::SseEvent {
+        event_type: "ticket_updated".into(),
+        data: json!({
+            "id": ticket.id,
+            "state": ticket.state,
+            "title": ticket.title,
+        }),
+    });
+
+    Ok(Json(serde_json::to_value(&ticket).unwrap()))
 }
 
 pub async fn list_projects(

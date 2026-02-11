@@ -25,6 +25,7 @@ pub fn run(db: Option<String>, profile: Option<String>, command: Command) -> Res
             assignee,
             parent,
             project,
+            requires_validation,
         } => {
             let creator = resolve_agent_with_profile(creator.as_deref(), profile.as_deref())?;
             let project_id = resolve_project_id(&service, project.as_deref())?;
@@ -39,6 +40,7 @@ pub fn run(db: Option<String>, profile: Option<String>, command: Command) -> Res
                 assignee,
                 parent_id: parent,
                 project_id,
+                requires_validation,
                 context: None,
             })?;
             println!("{}", serde_json::to_string_pretty(&ticket)?);
@@ -251,6 +253,17 @@ pub fn run(db: Option<String>, profile: Option<String>, command: Command) -> Res
         Command::Comments { id } => {
             let comments = service.get_comments(id)?;
             println!("{}", serde_json::to_string_pretty(&comments)?);
+        }
+        Command::MarkCriterion {
+            id,
+            index,
+            met,
+            agent,
+        } => {
+            let agent = resolve_agent_with_profile(agent.as_deref(), profile.as_deref())?;
+            let met_bool = met.parse::<bool>().map_err(|_| anyhow::anyhow!("--met must be 'true' or 'false'"))?;
+            let ticket = service.mark_criterion(id, index, met_bool, &agent)?;
+            println!("{}", serde_json::to_string_pretty(&ticket)?);
         }
         Command::History { id } => {
             let events = service.get_history(id)?;

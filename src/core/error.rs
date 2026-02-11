@@ -19,6 +19,12 @@ pub enum TicketError {
     #[error("reason is required when transitioning to failed")]
     ReasonRequired,
 
+    #[error("ticket {0} requires validation before it can be marked done (transition to verified first)")]
+    ValidationRequired(i64),
+
+    #[error("reason is required when rejecting a ticket (review → claimed)")]
+    RejectionReasonRequired,
+
     #[error("context violation: {0}")]
     ContextImmutable(String),
 
@@ -57,6 +63,8 @@ impl TicketError {
             TicketError::NotFound(_) => "not_found",
             TicketError::DependencyBlocked(_) => "dependency_blocked",
             TicketError::ReasonRequired => "reason_required",
+            TicketError::ValidationRequired(_) => "validation_required",
+            TicketError::RejectionReasonRequired => "rejection_reason_required",
             TicketError::ContextImmutable(_) => "context_immutable",
             TicketError::MaxDepthExceeded(_) => "max_depth_exceeded",
             TicketError::SelfDependency(_) => "self_dependency",
