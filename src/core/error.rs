@@ -40,6 +40,12 @@ pub enum TicketError {
     #[error("ticket {0} has children and cannot be deleted")]
     HasChildren(i64),
 
+    #[error("project {0} not found")]
+    ProjectNotFound(i64),
+
+    #[error("project '{0}' not found")]
+    ProjectNameNotFound(String),
+
     #[error("storage error: {0}")]
     Storage(#[from] rusqlite::Error),
 }
@@ -58,6 +64,8 @@ impl TicketError {
             TicketError::AlreadyClaimed(_, _) => "already_claimed",
             TicketError::NotClaimed(_) => "not_claimed",
             TicketError::HasChildren(_) => "has_children",
+            TicketError::ProjectNotFound(_) => "project_not_found",
+            TicketError::ProjectNameNotFound(_) => "project_not_found",
             TicketError::Storage(_) => "storage_error",
         }
     }

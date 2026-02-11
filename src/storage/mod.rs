@@ -4,6 +4,7 @@ pub mod sqlite;
 use crate::core::comment::Comment;
 use crate::core::error::TicketError;
 use crate::core::history::{HistoryEvent, NewHistoryEvent};
+use crate::core::project::{NewProject, Project};
 use crate::core::ticket::{NewTicket, Ticket, TicketContext, TicketFilter, TicketLink, TicketState};
 
 pub trait Storage {
@@ -66,4 +67,11 @@ pub trait Storage {
         content: &str,
     ) -> Result<Comment, TicketError>;
     fn get_comments(&self, ticket_id: i64) -> Result<Vec<Comment>, TicketError>;
+
+    // Projects
+    fn create_project(&self, new_project: NewProject) -> Result<Project, TicketError>;
+    fn get_project(&self, id: i64) -> Result<Project, TicketError>;
+    fn get_project_by_name(&self, name: &str) -> Result<Project, TicketError>;
+    fn list_projects(&self) -> Result<Vec<Project>, TicketError>;
+    fn set_ticket_project(&self, ticket_id: i64, project_id: Option<i64>) -> Result<(), TicketError>;
 }

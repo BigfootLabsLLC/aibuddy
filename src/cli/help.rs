@@ -12,7 +12,7 @@ pub fn print_banner() {
     println!("  aibuddy --ai-help <section>   Detail for a specific section or command");
     println!();
     println!("Sections: commands, state-machine, concepts");
-    println!("Commands: init, create, list, get, claim, release, transition, attach, depend, history, serve-mcp");
+    println!("Commands: init, create, list, get, update, delete, claim, release, transition, attach, depend, link, unlink, links, assign, add-tag, remove-tag, children, update-context, comment, comments, history, create-project, list-projects, set-project, serve-mcp, serve");
 }
 
 /// Print the progressive AI help JSON. If section is None, print the TOC.
@@ -29,7 +29,7 @@ fn print_ai_toc() {
         "tool": "aibuddy",
         "description": "Machine-native ticket system for AI agent coordination",
         "sections": ["commands", "state-machine", "concepts"],
-        "commands": ["init", "create", "list", "get", "claim", "release", "transition", "attach", "depend", "history", "serve-mcp"],
+        "commands": ["init", "create", "list", "get", "update", "delete", "claim", "release", "transition", "attach", "depend", "link", "unlink", "links", "assign", "add-tag", "remove-tag", "children", "update-context", "comment", "comments", "history", "create-project", "list-projects", "set-project", "serve-mcp", "serve"],
         "usage": "aibuddy --ai-help <section|command>"
     });
     println!("{}", serde_json::to_string_pretty(&toc).unwrap());
@@ -44,17 +44,33 @@ fn print_ai_section(section: &str) {
         "create" => ai_help_create(),
         "list" => ai_help_list(),
         "get" => ai_help_get(),
+        "update" => ai_help_update(),
+        "delete" => ai_help_delete(),
         "claim" => ai_help_claim(),
         "release" => ai_help_release(),
         "transition" => ai_help_transition(),
         "attach" => ai_help_attach(),
         "depend" => ai_help_depend(),
+        "link" => ai_help_link(),
+        "unlink" => ai_help_unlink(),
+        "links" => ai_help_links(),
+        "assign" => ai_help_assign(),
+        "add-tag" => ai_help_add_tag(),
+        "remove-tag" => ai_help_remove_tag(),
+        "children" => ai_help_children(),
+        "update-context" => ai_help_update_context(),
+        "comment" => ai_help_comment(),
+        "comments" => ai_help_comments(),
         "history" => ai_help_history(),
         "serve-mcp" => ai_help_serve_mcp(),
+        "serve" => ai_help_serve(),
+        "create-project" => ai_help_create_project(),
+        "list-projects" => ai_help_list_projects(),
+        "set-project" => ai_help_set_project(),
         _ => {
             json!({
                 "error": format!("Unknown section: {section}"),
-                "available": ["commands", "state-machine", "concepts", "init", "create", "list", "get", "claim", "release", "transition", "attach", "depend", "history", "serve-mcp"]
+                "available": ["commands", "state-machine", "concepts", "init", "create", "list", "get", "update", "delete", "claim", "release", "transition", "attach", "depend", "link", "unlink", "links", "assign", "add-tag", "remove-tag", "children", "update-context", "comment", "comments", "history", "create-project", "list-projects", "set-project", "serve-mcp", "serve"]
             })
         }
     };
@@ -70,13 +86,29 @@ fn ai_help_commands() -> serde_json::Value {
             "create": "Create a new ticket",
             "list": "List tickets with optional filters",
             "get": "Get a ticket by ID",
+            "update": "Update a ticket's fields (title, description, priority, type)",
+            "delete": "Delete a ticket (must have no children)",
             "claim": "Claim a ticket for an agent",
             "release": "Release a claimed ticket back to open",
             "transition": "Transition a ticket to a new state",
             "attach": "Attach an artifact to a ticket",
             "depend": "Add a dependency between tickets",
+            "link": "Add a typed link between tickets (blocks, relates_to, duplicates)",
+            "unlink": "Remove a link between tickets",
+            "links": "Show all links for a ticket",
+            "assign": "Assign a ticket to an agent (separate from claiming)",
+            "add-tag": "Add a tag to a ticket",
+            "remove-tag": "Remove a tag from a ticket",
+            "children": "List child tickets (direct or full subtree)",
+            "update-context": "Update ticket context (append-only structured data)",
+            "comment": "Add a comment to a ticket",
+            "comments": "List comments on a ticket",
             "history": "Show history events for a ticket",
-            "serve-mcp": "Start MCP server over stdio"
+            "create-project": "Create a new project",
+            "list-projects": "List all projects",
+            "set-project": "Set or clear the project for a ticket",
+            "serve-mcp": "Start MCP server over stdio",
+            "serve": "Start web dashboard server (HTTP + SSE)"
         },
         "global_args": {
             "--db <path>": "SQLite database path (default: aibuddy.db, env: AIBUDDY_DB)",
@@ -167,9 +199,12 @@ fn ai_help_create() -> serde_json::Value {
         "args": {
             "--title": {"type": "string", "required": true, "description": "Ticket title"},
             "--description": {"type": "string", "required": false, "description": "Ticket description"},
-            "--type": {"type": "string", "required": false, "default": "task", "description": "Ticket type label"},
+            "--ticket-type": {"type": "string", "required": false, "default": "task", "description": "Ticket type label"},
             "--priority": {"type": "enum", "required": false, "values": ["low", "medium", "high", "critical"], "default": "medium", "description": "Ticket priority"},
-            "--creator": {"type": "string", "required": true, "description": "Agent ID of the creator"}
+            "--creator": {"type": "string", "required": false, "description": "Agent ID of the creator (optional if identity configured via init)"},
+            "--assignee": {"type": "string", "required": false, "description": "Assign to an agent (separate from claimed_by)"},
+            "--parent": {"type": "integer", "required": false, "description": "Parent ticket ID (creates subtask)"},
+            "--project": {"type": "string", "required": false, "description": "Project ID or name to assign ticket to"}
         },
         "output": "Full ticket JSON object",
         "initial_state": "open"
@@ -186,9 +221,13 @@ fn ai_help_list() -> serde_json::Value {
             "--state": {"type": "enum", "required": false, "values": ["open", "claimed", "in_progress", "review", "blocked", "done", "failed"], "description": "Filter by state"},
             "--priority": {"type": "enum", "required": false, "values": ["low", "medium", "high", "critical"], "description": "Filter by priority"},
             "--claimed-by": {"type": "string", "required": false, "description": "Filter by claiming agent"},
-            "--creator": {"type": "string", "required": false, "description": "Filter by creator"}
+            "--creator": {"type": "string", "required": false, "description": "Filter by creator"},
+            "--assignee": {"type": "string", "required": false, "description": "Filter by assignee"},
+            "--tag": {"type": "string", "required": false, "description": "Filter by tag"},
+            "--project": {"type": "string", "required": false, "description": "Filter by project (ID or name)"},
+            "--brief": {"type": "boolean", "required": false, "description": "Compact output (id, title, state, priority, claimed_by, parent_id, depends_on)"}
         },
-        "output": "Array of ticket JSON objects"
+        "output": "Array of ticket JSON objects (full or brief)"
     })
 }
 
@@ -197,11 +236,12 @@ fn ai_help_get() -> serde_json::Value {
         "schema_version": SCHEMA_VERSION,
         "command": "get",
         "description": "Get a ticket by ID",
-        "usage": "aibuddy get <id>",
+        "usage": "aibuddy get <id> [--brief]",
         "args": {
-            "<id>": {"type": "integer", "required": true, "description": "Ticket ID"}
+            "<id>": {"type": "integer", "required": true, "description": "Ticket ID"},
+            "--brief": {"type": "boolean", "required": false, "description": "Compact output (id, title, state, priority, claimed_by, parent_id, depends_on)"}
         },
-        "output": "Full ticket JSON object"
+        "output": "Full or brief ticket JSON object"
     })
 }
 
@@ -302,6 +342,186 @@ fn ai_help_history() -> serde_json::Value {
     })
 }
 
+fn ai_help_update() -> serde_json::Value {
+    json!({
+        "schema_version": SCHEMA_VERSION,
+        "command": "update",
+        "description": "Update a ticket's fields (title, description, priority, type)",
+        "usage": "aibuddy update <id> [options]",
+        "args": {
+            "<id>": {"type": "integer", "required": true, "description": "Ticket ID"},
+            "--title": {"type": "string", "required": false, "description": "New title"},
+            "--description": {"type": "string", "required": false, "description": "New description"},
+            "--priority": {"type": "enum", "required": false, "values": ["low", "medium", "high", "critical"], "description": "New priority"},
+            "--ticket-type": {"type": "string", "required": false, "description": "New ticket type label"},
+            "--agent": {"type": "string", "required": false, "description": "Agent ID (optional if identity configured via init)"}
+        },
+        "output": "Updated ticket JSON object"
+    })
+}
+
+fn ai_help_delete() -> serde_json::Value {
+    json!({
+        "schema_version": SCHEMA_VERSION,
+        "command": "delete",
+        "description": "Delete a ticket. Fails if ticket has children.",
+        "usage": "aibuddy delete <id> [--agent <agent>]",
+        "args": {
+            "<id>": {"type": "integer", "required": true, "description": "Ticket ID"},
+            "--agent": {"type": "string", "required": false, "description": "Agent ID (optional if identity configured via init)"}
+        },
+        "output": "JSON with deleted ticket ID"
+    })
+}
+
+fn ai_help_link() -> serde_json::Value {
+    json!({
+        "schema_version": SCHEMA_VERSION,
+        "command": "link",
+        "description": "Add a typed link between tickets",
+        "usage": "aibuddy link <id> --target <id> --link-type <type> [--agent <agent>]",
+        "args": {
+            "<id>": {"type": "integer", "required": true, "description": "Source ticket ID"},
+            "--target": {"type": "integer", "required": true, "description": "Target ticket ID"},
+            "--link-type": {"type": "string", "required": true, "description": "Link type: blocks, relates_to, duplicates"},
+            "--agent": {"type": "string", "required": false, "description": "Agent ID (optional if identity configured via init)"}
+        },
+        "output": "Array of all links for the source ticket"
+    })
+}
+
+fn ai_help_unlink() -> serde_json::Value {
+    json!({
+        "schema_version": SCHEMA_VERSION,
+        "command": "unlink",
+        "description": "Remove a link between tickets",
+        "usage": "aibuddy unlink <id> --target <id> --link-type <type> [--agent <agent>]",
+        "args": {
+            "<id>": {"type": "integer", "required": true, "description": "Source ticket ID"},
+            "--target": {"type": "integer", "required": true, "description": "Target ticket ID"},
+            "--link-type": {"type": "string", "required": true, "description": "Link type to remove"},
+            "--agent": {"type": "string", "required": false, "description": "Agent ID (optional if identity configured via init)"}
+        },
+        "output": "Array of remaining links for the source ticket"
+    })
+}
+
+fn ai_help_links() -> serde_json::Value {
+    json!({
+        "schema_version": SCHEMA_VERSION,
+        "command": "links",
+        "description": "Show all links for a ticket",
+        "usage": "aibuddy links <id>",
+        "args": {
+            "<id>": {"type": "integer", "required": true, "description": "Ticket ID"}
+        },
+        "output": "Array of link objects (source_id, target_id, link_type)"
+    })
+}
+
+fn ai_help_assign() -> serde_json::Value {
+    json!({
+        "schema_version": SCHEMA_VERSION,
+        "command": "assign",
+        "description": "Assign a ticket to an agent (separate from claiming). Omit --to to unassign.",
+        "usage": "aibuddy assign <id> [--to <agent>] [--agent <agent>]",
+        "args": {
+            "<id>": {"type": "integer", "required": true, "description": "Ticket ID"},
+            "--to": {"type": "string", "required": false, "description": "Agent to assign to (omit to unassign)"},
+            "--agent": {"type": "string", "required": false, "description": "Agent ID performing the assignment (optional if identity configured via init)"}
+        },
+        "output": "Updated ticket JSON object"
+    })
+}
+
+fn ai_help_add_tag() -> serde_json::Value {
+    json!({
+        "schema_version": SCHEMA_VERSION,
+        "command": "add-tag",
+        "description": "Add a tag to a ticket",
+        "usage": "aibuddy add-tag <id> --tag <tag> [--agent <agent>]",
+        "args": {
+            "<id>": {"type": "integer", "required": true, "description": "Ticket ID"},
+            "--tag": {"type": "string", "required": true, "description": "Tag to add"},
+            "--agent": {"type": "string", "required": false, "description": "Agent ID (optional if identity configured via init)"}
+        },
+        "output": "Updated ticket JSON object (includes tags array)"
+    })
+}
+
+fn ai_help_remove_tag() -> serde_json::Value {
+    json!({
+        "schema_version": SCHEMA_VERSION,
+        "command": "remove-tag",
+        "description": "Remove a tag from a ticket",
+        "usage": "aibuddy remove-tag <id> --tag <tag> [--agent <agent>]",
+        "args": {
+            "<id>": {"type": "integer", "required": true, "description": "Ticket ID"},
+            "--tag": {"type": "string", "required": true, "description": "Tag to remove"},
+            "--agent": {"type": "string", "required": false, "description": "Agent ID (optional if identity configured via init)"}
+        },
+        "output": "Updated ticket JSON object (includes tags array)"
+    })
+}
+
+fn ai_help_children() -> serde_json::Value {
+    json!({
+        "schema_version": SCHEMA_VERSION,
+        "command": "children",
+        "description": "List child tickets of a parent (direct children or full subtree)",
+        "usage": "aibuddy children <id> [--recursive] [--brief]",
+        "args": {
+            "<id>": {"type": "integer", "required": true, "description": "Parent ticket ID"},
+            "--recursive": {"type": "boolean", "required": false, "description": "Include full subtree recursively"},
+            "--brief": {"type": "boolean", "required": false, "description": "Compact output"}
+        },
+        "output": "Array of ticket objects (brief or full)"
+    })
+}
+
+fn ai_help_update_context() -> serde_json::Value {
+    json!({
+        "schema_version": SCHEMA_VERSION,
+        "command": "update-context",
+        "description": "Update ticket context (append-only structured data). Arrays extend, environment is set-once, custom keys merge.",
+        "usage": "aibuddy update-context <id> --context <json> [--agent <agent>]",
+        "args": {
+            "<id>": {"type": "integer", "required": true, "description": "Ticket ID"},
+            "--context": {"type": "string", "required": true, "description": "Context JSON (TicketContext structure with code_refs, environment, acceptance_criteria, prior_attempts, input_artifacts, custom)"},
+            "--agent": {"type": "string", "required": false, "description": "Agent ID (optional if identity configured via init)"}
+        },
+        "output": "Updated ticket JSON object (includes context)"
+    })
+}
+
+fn ai_help_comment() -> serde_json::Value {
+    json!({
+        "schema_version": SCHEMA_VERSION,
+        "command": "comment",
+        "description": "Add a comment to a ticket (agent-to-agent notes, separate from history)",
+        "usage": "aibuddy comment <id> --content <text> [--agent <agent>]",
+        "args": {
+            "<id>": {"type": "integer", "required": true, "description": "Ticket ID"},
+            "--content": {"type": "string", "required": true, "description": "Comment content"},
+            "--agent": {"type": "string", "required": false, "description": "Agent ID (optional if identity configured via init)"}
+        },
+        "output": "Comment object (id, ticket_id, agent_id, content, created_at)"
+    })
+}
+
+fn ai_help_comments() -> serde_json::Value {
+    json!({
+        "schema_version": SCHEMA_VERSION,
+        "command": "comments",
+        "description": "List all comments on a ticket",
+        "usage": "aibuddy comments <id>",
+        "args": {
+            "<id>": {"type": "integer", "required": true, "description": "Ticket ID"}
+        },
+        "output": "Array of comment objects"
+    })
+}
+
 fn ai_help_serve_mcp() -> serde_json::Value {
     json!({
         "schema_version": SCHEMA_VERSION,
@@ -310,6 +530,68 @@ fn ai_help_serve_mcp() -> serde_json::Value {
         "usage": "aibuddy serve-mcp",
         "tools": ["create_ticket", "get_ticket", "list_tickets", "claim_ticket", "release_ticket", "transition_ticket", "attach_artifact", "add_dependency", "get_history"],
         "transport": "stdio (JSON-RPC over stdin/stdout)"
+    })
+}
+
+fn ai_help_serve() -> serde_json::Value {
+    json!({
+        "schema_version": SCHEMA_VERSION,
+        "command": "serve",
+        "description": "Start web dashboard server. Serves HTML UI + JSON API + SSE live events.",
+        "usage": "aibuddy serve [--port <port>]",
+        "args": {
+            "--port": {"type": "integer", "required": false, "default": 3000, "description": "Port to listen on"}
+        },
+        "endpoints": {
+            "/": "Main page — ticket list with filters",
+            "/tickets/:id": "Ticket detail page",
+            "/api/tickets": "GET — list tickets (query params: state, priority, claimed_by, creator, assignee, tag, ticket_type)",
+            "/api/tickets/:id": "GET — full ticket detail with comments, history, deps, children",
+            "/api/tickets/:id/transition": "POST — transition ticket state (body: {to, agent?, reason?})",
+            "/api/tickets/:id/comments": "GET/POST — list or add comments (body: {content, agent?})",
+            "/api/events": "SSE — live event stream (ticket_updated, comment_added)"
+        }
+    })
+}
+
+fn ai_help_create_project() -> serde_json::Value {
+    json!({
+        "schema_version": SCHEMA_VERSION,
+        "command": "create-project",
+        "description": "Create a new project. Projects scope tickets for multi-project use.",
+        "usage": "aibuddy create-project --name <name> [options]",
+        "args": {
+            "--name": {"type": "string", "required": true, "description": "Project name (must be unique)"},
+            "--description": {"type": "string", "required": false, "description": "Project description"},
+            "--parent": {"type": "integer", "required": false, "description": "Parent project ID (for hierarchy)"}
+        },
+        "output": "Full project JSON object"
+    })
+}
+
+fn ai_help_list_projects() -> serde_json::Value {
+    json!({
+        "schema_version": SCHEMA_VERSION,
+        "command": "list-projects",
+        "description": "List all projects",
+        "usage": "aibuddy list-projects",
+        "args": {},
+        "output": "Array of project JSON objects"
+    })
+}
+
+fn ai_help_set_project() -> serde_json::Value {
+    json!({
+        "schema_version": SCHEMA_VERSION,
+        "command": "set-project",
+        "description": "Set or clear the project for a ticket",
+        "usage": "aibuddy set-project <id> [--project <project>] [--agent <agent>]",
+        "args": {
+            "<id>": {"type": "integer", "required": true, "description": "Ticket ID"},
+            "--project": {"type": "string", "required": false, "description": "Project ID or name (omit to clear project)"},
+            "--agent": {"type": "string", "required": false, "description": "Agent ID (optional if identity configured)"}
+        },
+        "output": "Updated ticket JSON object"
     })
 }
 
@@ -336,7 +618,7 @@ pub fn print_human_help() {
     println!("    create            Create a new ticket");
     println!("        --title <TITLE>           Ticket title (required)");
     println!("        --description <DESC>      Ticket description");
-    println!("        --type <TYPE>             Ticket type label (default: task)");
+    println!("        --ticket-type <TYPE>       Ticket type label (default: task)");
     println!("        --priority <PRIORITY>     low | medium | high | critical (default: medium)");
     println!("        --creator <AGENT>         Creator agent ID (required)");
     println!();
@@ -368,6 +650,17 @@ pub fn print_human_help() {
     println!("        --depends-on <OTHER-ID>   Ticket that must be completed first (required)");
     println!();
     println!("    history <ID>      Show history events for a ticket");
+    println!();
+    println!("    create-project    Create a new project");
+    println!("        --name <NAME>              Project name (required, must be unique)");
+    println!("        --description <DESC>       Project description");
+    println!("        --parent <ID>              Parent project ID (for hierarchy)");
+    println!();
+    println!("    list-projects     List all projects");
+    println!();
+    println!("    set-project <ID>  Set or clear the project for a ticket");
+    println!("        --project <PROJECT>        Project ID or name (omit to clear)");
+    println!("        --agent <AGENT>            Agent ID");
     println!();
     println!("    serve-mcp         Start MCP server over stdio");
     println!();

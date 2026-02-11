@@ -39,6 +39,14 @@ async fn main() -> Result<()> {
                 });
             aibuddy::mcp::serve_mcp(&db_path).await?;
         }
+        Command::Serve { port } => {
+            let db_path = cli
+                .db
+                .unwrap_or_else(|| {
+                    std::env::var("AIBUDDY_DB").unwrap_or_else(|_| "aibuddy.db".into())
+                });
+            aibuddy::web::serve_web(&db_path, *port).await?;
+        }
         Command::Init { name, no_default } => {
             let pubkey = aibuddy::identity::init_profile(name, !no_default)?;
             println!(

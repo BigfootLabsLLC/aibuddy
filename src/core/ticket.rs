@@ -200,6 +200,8 @@ pub struct Ticket {
     pub reopened: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<i64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -217,6 +219,7 @@ pub struct NewTicket {
     pub creator: String,
     pub assignee: Option<String>,
     pub parent_id: Option<i64>,
+    pub project_id: Option<i64>,
     pub context: Option<TicketContext>,
 }
 
@@ -235,4 +238,5 @@ pub struct TicketFilter {
     pub assignee: Option<String>,
     pub creator: Option<String>,
     pub tag: Option<String>,
+    pub project_id: Option<i64>,
 }

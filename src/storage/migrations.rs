@@ -66,3 +66,23 @@ CREATE TABLE IF NOT EXISTS artifacts (
     created_at TEXT   NOT NULL
 );
 "#;
+
+pub const SCHEMA_V2: &str = r#"
+CREATE TABLE IF NOT EXISTS projects (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT    NOT NULL UNIQUE,
+    description TEXT    NOT NULL DEFAULT '',
+    parent_id   INTEGER REFERENCES projects(id),
+    created_at  TEXT    NOT NULL,
+    updated_at  TEXT    NOT NULL
+);
+
+-- Add project_id column to tickets if it doesn't exist
+-- SQLite doesn't support IF NOT EXISTS for ALTER TABLE, so we check first
+"#;
+
+pub const ADD_PROJECT_ID_COLUMN: &str =
+    "ALTER TABLE tickets ADD COLUMN project_id INTEGER REFERENCES projects(id)";
+
+pub const INSERT_DEFAULT_PROJECT: &str =
+    "INSERT OR IGNORE INTO projects (id, name, description, created_at, updated_at) VALUES (1, 'default', 'Default project', datetime('now'), datetime('now'))";

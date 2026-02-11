@@ -60,6 +60,9 @@ pub enum Command {
         /// Parent ticket ID (creates subtask)
         #[arg(long)]
         parent: Option<i64>,
+        /// Project ID or name to assign the ticket to
+        #[arg(long)]
+        project: Option<String>,
     },
     /// List tickets with optional filters
     List {
@@ -81,6 +84,9 @@ pub enum Command {
         /// Filter by tag
         #[arg(long)]
         tag: Option<String>,
+        /// Filter by project (ID or name)
+        #[arg(long)]
+        project: Option<String>,
         /// Compact output (id, title, state, priority, claimed_by only)
         #[arg(long)]
         brief: bool,
@@ -282,8 +288,39 @@ pub enum Command {
         /// Ticket ID
         id: i64,
     },
+    /// Create a new project
+    CreateProject {
+        /// Project name (unique)
+        #[arg(long)]
+        name: String,
+        /// Project description
+        #[arg(long)]
+        description: Option<String>,
+        /// Parent project ID (for hierarchy)
+        #[arg(long)]
+        parent: Option<i64>,
+    },
+    /// List all projects
+    ListProjects,
+    /// Set or clear the project for a ticket
+    SetProject {
+        /// Ticket ID
+        id: i64,
+        /// Project ID or name (omit to clear)
+        #[arg(long)]
+        project: Option<String>,
+        /// Agent ID (optional if identity configured via `init`)
+        #[arg(long)]
+        agent: Option<String>,
+    },
     /// Start MCP server over stdio
     ServeMcp,
+    /// Start web server for human dashboard
+    Serve {
+        /// Port to listen on
+        #[arg(long, default_value = "3000")]
+        port: u16,
+    },
     /// Initialize agent identity (generates keypair, stores in local DB)
     Init {
         /// Agent name

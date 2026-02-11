@@ -1,11 +1,12 @@
 use chrono::Utc;
 use rusqlite::{params, Connection};
 
-use super::migrations::SCHEMA_V1;
+use super::migrations::{SCHEMA_V1, SCHEMA_V2, ADD_PROJECT_ID_COLUMN, INSERT_DEFAULT_PROJECT};
 use super::Storage;
 use crate::core::comment::Comment;
 use crate::core::error::TicketError;
 use crate::core::history::{HistoryEvent, NewHistoryEvent};
+use crate::core::project::{NewProject, Project};
 use crate::core::ticket::{NewTicket, Priority, Ticket, TicketFilter, TicketLink, TicketState};
 
 pub struct SqliteStorage {
@@ -52,6 +53,18 @@ impl SqliteStorage {
              PRAGMA busy_timeout=5000;",
         )?;
         self.conn.execute_batch(SCHEMA_V1)?;
+
+        // V2: projects table + project_id on tickets
+        self.conn.execute_batch(SCHEMA_V2)?;
+        // Add project_id column if it doesn't exist (idempotent)
+        let has_project_id: bool = self
+            .conn
+            .prepare("SELECT project_id FROM tickets LIMIT 0")
+            .is_ok();
+        if !has_project_id {
+            self.conn.execute_batch(ADD_PROJECT_ID_COLUMN)?;
+        }
+        self.conn.execute_batch(INSERT_DEFAULT_PROJECT)?;
         Ok(())
     }
 
@@ -79,6 +92,7 @@ impl SqliteStorage {
             assignee: row.get("assignee")?,
             reopened: reopened != 0,
             parent_id: row.get("parent_id")?,
+            project_id: row.get("project_id")?,
             tags: Vec::new(), // populated after query
             context: context_str.and_then(|s| serde_json::from_str(&s).ok()),
             created_at: chrono::DateTime::parse_from_rfc3339(&created_at_str)
@@ -103,8 +117,8 @@ impl Storage for SqliteStorage {
             .map(|c| serde_json::to_string(c).unwrap());
 
         self.conn.execute(
-            "INSERT INTO tickets (ticket_type, priority, state, title, description, creator, assignee, parent_id, context, created_at, updated_at)
-             VALUES (?1, ?2, 'open', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT INTO tickets (ticket_type, priority, state, title, description, creator, assignee, parent_id, project_id, context, created_at, updated_at)
+             VALUES (?1, ?2, 'open', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 ticket_type,
                 priority.to_string(),
@@ -113,6 +127,7 @@ impl Storage for SqliteStorage {
                 new_ticket.creator,
                 new_ticket.assignee,
                 new_ticket.parent_id,
+                new_ticket.project_id,
                 context,
                 now,
                 now,
@@ -167,6 +182,10 @@ impl Storage for SqliteStorage {
                 " AND id IN (SELECT ticket_id FROM ticket_tags WHERE tag = ?{})",
                 param_values.len()
             ));
+        }
+        if let Some(project_id) = filter.project_id {
+            param_values.push(Box::new(project_id));
+            sql.push_str(&format!(" AND project_id = ?{}", param_values.len()));
         }
 
         sql.push_str(" ORDER BY id ASC");
@@ -522,6 +541,100 @@ impl Storage for SqliteStorage {
         })
     }
 
+    fn create_project(&self, new_project: NewProject) -> Result<Project, TicketError> {
+        let now = Utc::now().to_rfc3339();
+        let description = new_project.description.unwrap_or_default();
+        self.conn.execute(
+            "INSERT INTO projects (name, description, parent_id, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![new_project.name, description, new_project.parent_id, now, now],
+        )?;
+        let id = self.conn.last_insert_rowid();
+        self.get_project(id)
+    }
+
+    fn get_project(&self, id: i64) -> Result<Project, TicketError> {
+        self.conn
+            .query_row("SELECT * FROM projects WHERE id = ?1", params![id], |row| {
+                let created_at_str: String = row.get("created_at")?;
+                let updated_at_str: String = row.get("updated_at")?;
+                Ok(Project {
+                    id: row.get("id")?,
+                    name: row.get("name")?,
+                    description: row.get("description")?,
+                    parent_id: row.get("parent_id")?,
+                    created_at: chrono::DateTime::parse_from_rfc3339(&created_at_str)
+                        .map(|dt| dt.with_timezone(&Utc))
+                        .unwrap_or_else(|_| Utc::now()),
+                    updated_at: chrono::DateTime::parse_from_rfc3339(&updated_at_str)
+                        .map(|dt| dt.with_timezone(&Utc))
+                        .unwrap_or_else(|_| Utc::now()),
+                })
+            })
+            .map_err(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => TicketError::ProjectNotFound(id),
+                other => TicketError::Storage(other),
+            })
+    }
+
+    fn get_project_by_name(&self, name: &str) -> Result<Project, TicketError> {
+        self.conn
+            .query_row("SELECT * FROM projects WHERE name = ?1", params![name], |row| {
+                let created_at_str: String = row.get("created_at")?;
+                let updated_at_str: String = row.get("updated_at")?;
+                Ok(Project {
+                    id: row.get("id")?,
+                    name: row.get("name")?,
+                    description: row.get("description")?,
+                    parent_id: row.get("parent_id")?,
+                    created_at: chrono::DateTime::parse_from_rfc3339(&created_at_str)
+                        .map(|dt| dt.with_timezone(&Utc))
+                        .unwrap_or_else(|_| Utc::now()),
+                    updated_at: chrono::DateTime::parse_from_rfc3339(&updated_at_str)
+                        .map(|dt| dt.with_timezone(&Utc))
+                        .unwrap_or_else(|_| Utc::now()),
+                })
+            })
+            .map_err(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => TicketError::ProjectNameNotFound(name.into()),
+                other => TicketError::Storage(other),
+            })
+    }
+
+    fn list_projects(&self) -> Result<Vec<Project>, TicketError> {
+        let mut stmt = self.conn.prepare("SELECT * FROM projects ORDER BY id ASC")?;
+        let projects = stmt
+            .query_map([], |row| {
+                let created_at_str: String = row.get("created_at")?;
+                let updated_at_str: String = row.get("updated_at")?;
+                Ok(Project {
+                    id: row.get("id")?,
+                    name: row.get("name")?,
+                    description: row.get("description")?,
+                    parent_id: row.get("parent_id")?,
+                    created_at: chrono::DateTime::parse_from_rfc3339(&created_at_str)
+                        .map(|dt| dt.with_timezone(&Utc))
+                        .unwrap_or_else(|_| Utc::now()),
+                    updated_at: chrono::DateTime::parse_from_rfc3339(&updated_at_str)
+                        .map(|dt| dt.with_timezone(&Utc))
+                        .unwrap_or_else(|_| Utc::now()),
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(projects)
+    }
+
+    fn set_ticket_project(&self, ticket_id: i64, project_id: Option<i64>) -> Result<(), TicketError> {
+        let now = Utc::now().to_rfc3339();
+        let rows = self.conn.execute(
+            "UPDATE tickets SET project_id = ?1, updated_at = ?2 WHERE id = ?3",
+            params![project_id, now, ticket_id],
+        )?;
+        if rows == 0 {
+            return Err(TicketError::NotFound(ticket_id));
+        }
+        Ok(())
+    }
+
     fn get_comments(&self, ticket_id: i64) -> Result<Vec<Comment>, TicketError> {
         let mut stmt = self.conn.prepare(
             "SELECT id, ticket_id, agent_id, content, created_at FROM comments WHERE ticket_id = ?1 ORDER BY id ASC",
@@ -569,6 +682,7 @@ mod tests {
                 creator: "agent-1".into(),
                 assignee: None,
                 parent_id: None,
+                project_id: None,
                 context: None,
             })
             .unwrap();
@@ -614,6 +728,7 @@ mod tests {
             creator: "agent-1".into(),
             assignee: None,
             parent_id: None,
+            project_id: None,
             context: None,
         })
         .unwrap();
@@ -638,6 +753,7 @@ mod tests {
             creator: "a".into(),
             assignee: None,
             parent_id: None,
+            project_id: None,
             context: None,
         })
         .unwrap();
@@ -666,6 +782,7 @@ mod tests {
             creator: "a".into(),
             assignee: None,
             parent_id: None,
+            project_id: None,
             context: None,
         })
         .unwrap();
@@ -693,6 +810,7 @@ mod tests {
             creator: "a".into(),
             assignee: None,
             parent_id: None,
+            project_id: None,
             context: None,
         })
         .unwrap();
@@ -723,6 +841,7 @@ mod tests {
             creator: "a".into(),
             assignee: None,
             parent_id: None,
+            project_id: None,
             context: None,
         })
         .unwrap();
@@ -734,6 +853,7 @@ mod tests {
             creator: "a".into(),
             assignee: None,
             parent_id: None,
+            project_id: None,
             context: None,
         })
         .unwrap();
@@ -773,6 +893,7 @@ mod tests {
             creator: "a".into(),
             assignee: None,
             parent_id: None,
+            project_id: None,
             context: None,
         })
         .unwrap();
@@ -784,6 +905,7 @@ mod tests {
             creator: "b".into(),
             assignee: None,
             parent_id: None,
+            project_id: None,
             context: None,
         })
         .unwrap();
@@ -812,6 +934,7 @@ mod tests {
             creator: "a".into(),
             assignee: None,
             parent_id: None,
+            project_id: None,
             context: None,
         })
         .unwrap();
@@ -831,6 +954,7 @@ mod tests {
             creator: "a".into(),
             assignee: None,
             parent_id: None,
+            project_id: None,
             context: None,
         })
         .unwrap();
@@ -854,6 +978,7 @@ mod tests {
             creator: "a".into(),
             assignee: None,
             parent_id: None,
+            project_id: None,
             context: None,
         })
         .unwrap();
@@ -923,6 +1048,7 @@ mod tests {
                 creator: "a".into(),
                 assignee: None,
                 parent_id: None,
+                project_id: None,
                 context: None,
             })
             .unwrap();
@@ -936,6 +1062,7 @@ mod tests {
             creator: "a".into(),
             assignee: None,
             parent_id: Some(parent.id),
+            project_id: None,
             context: None,
         })
         .unwrap();
@@ -947,6 +1074,7 @@ mod tests {
             creator: "a".into(),
             assignee: None,
             parent_id: Some(parent.id),
+            project_id: None,
             context: None,
         })
         .unwrap();
@@ -960,6 +1088,7 @@ mod tests {
             creator: "a".into(),
             assignee: None,
             parent_id: Some(2), // child of Task 1
+            project_id: None,
             context: None,
         })
         .unwrap();
@@ -991,6 +1120,7 @@ mod tests {
                 creator: "a".into(),
                 assignee: None,
                 parent_id,
+                project_id: None,
                 context: None,
             });
             if i <= 5 {
@@ -1009,6 +1139,7 @@ mod tests {
                 creator: "a".into(),
                 assignee: None,
                 parent_id,
+                project_id: None,
                 context: None,
             })
             .unwrap_err();
@@ -1026,6 +1157,7 @@ mod tests {
             creator: "a".into(),
             assignee: None,
             parent_id: None,
+            project_id: None,
             context: None,
         })
         .unwrap();
@@ -1037,6 +1169,7 @@ mod tests {
             creator: "a".into(),
             assignee: None,
             parent_id: None,
+            project_id: None,
             context: None,
         })
         .unwrap();
@@ -1083,6 +1216,7 @@ mod tests {
                 creator: "a".into(),
                 assignee: None,
                 parent_id: None,
+                project_id: None,
                 context: None,
             })
             .unwrap();
@@ -1120,6 +1254,7 @@ mod tests {
                 creator: "a".into(),
                 assignee: None,
                 parent_id: None,
+                project_id: None,
                 context: None,
             })
             .unwrap();
@@ -1148,6 +1283,7 @@ mod tests {
             creator: "a".into(),
             assignee: None,
             parent_id: None,
+            project_id: None,
             context: None,
         })
         .unwrap();
@@ -1168,6 +1304,7 @@ mod tests {
             creator: "a".into(),
             assignee: None,
             parent_id: None,
+            project_id: None,
             context: None,
         })
         .unwrap();
@@ -1179,6 +1316,7 @@ mod tests {
             creator: "a".into(),
             assignee: None,
             parent_id: Some(1),
+            project_id: None,
             context: None,
         })
         .unwrap();
@@ -1198,6 +1336,7 @@ mod tests {
             creator: "a".into(),
             assignee: None,
             parent_id: None,
+            project_id: None,
             context: None,
         })
         .unwrap();
@@ -1239,6 +1378,7 @@ mod tests {
             creator: "a".into(),
             assignee: None,
             parent_id: None,
+            project_id: None,
             context: None,
         })
         .unwrap();

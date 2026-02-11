@@ -34,6 +34,7 @@ pub struct CreateParams {
     pub creator: String,
     pub assignee: Option<String>,
     pub parent_id: Option<i64>,
+    pub project_id: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -73,6 +74,7 @@ pub struct ListParams {
     pub assignee: Option<String>,
     pub creator: Option<String>,
     pub tag: Option<String>,
+    pub project_id: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -152,6 +154,21 @@ pub struct HistoryParams {
     pub id: i64,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CreateProjectParams {
+    pub name: String,
+    pub description: Option<String>,
+    pub parent_id: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetProjectParams {
+    pub ticket_id: i64,
+    /// Project ID (null to clear)
+    pub project_id: Option<i64>,
+    pub agent: String,
+}
+
 #[tool_router]
 impl TicketMcpServer {
     #[tool(description = "Create a new ticket")]
@@ -166,6 +183,7 @@ impl TicketMcpServer {
             creator: params.creator,
             assignee: params.assignee,
             parent_id: params.parent_id,
+            project_id: params.project_id,
             context: None,
         }) {
             Ok(ticket) => serde_json::to_string_pretty(&ticket).unwrap(),
@@ -217,6 +235,7 @@ impl TicketMcpServer {
             assignee: params.assignee,
             creator: params.creator,
             tag: params.tag,
+            project_id: params.project_id,
         };
         match svc.list_tickets(filter) {
             Ok(tickets) => serde_json::to_string_pretty(&tickets).unwrap(),
@@ -391,6 +410,43 @@ impl TicketMcpServer {
         let svc = self.service.lock().unwrap();
         match svc.get_history(params.id) {
             Ok(events) => serde_json::to_string_pretty(&events).unwrap(),
+            Err(e) => format_error(e),
+        }
+    }
+
+    #[tool(description = "Create a new project")]
+    async fn create_project(
+        &self,
+        Parameters(params): Parameters<CreateProjectParams>,
+    ) -> String {
+        let svc = self.service.lock().unwrap();
+        match svc.create_project(crate::core::project::NewProject {
+            name: params.name,
+            description: params.description,
+            parent_id: params.parent_id,
+        }) {
+            Ok(project) => serde_json::to_string_pretty(&project).unwrap(),
+            Err(e) => format_error(e),
+        }
+    }
+
+    #[tool(description = "List all projects")]
+    async fn list_projects(&self) -> String {
+        let svc = self.service.lock().unwrap();
+        match svc.list_projects() {
+            Ok(projects) => serde_json::to_string_pretty(&projects).unwrap(),
+            Err(e) => format_error(e),
+        }
+    }
+
+    #[tool(description = "Set or clear the project for a ticket")]
+    async fn set_ticket_project(
+        &self,
+        Parameters(params): Parameters<SetProjectParams>,
+    ) -> String {
+        let svc = self.service.lock().unwrap();
+        match svc.set_ticket_project(params.ticket_id, params.project_id, &params.agent) {
+            Ok(ticket) => serde_json::to_string_pretty(&ticket).unwrap(),
             Err(e) => format_error(e),
         }
     }

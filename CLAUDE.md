@@ -2,6 +2,28 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Work Tracking — USE THE TICKET SYSTEM
+
+**Always use aibuddy tickets to track your work.** The DB is at `~/.config/aibuddy/aibuddy.db`.
+
+- Before starting work, run `aibuddy list --brief` to see what needs doing
+- Claim and transition tickets to `in_progress` when you start a block of work
+- Transition to `review` then `done` when complete
+- When you discover new work requirements, create tickets and set dependencies
+- Use `aibuddy children <parent-id> --brief` to check sprint progress
+- The web dashboard at `./start-web.sh` shows live ticket status for humans
+
+Example workflow:
+```bash
+export AIBUDDY_DB=~/.config/aibuddy/aibuddy.db
+aibuddy list --brief                           # See what's open
+aibuddy claim <id> --agent claude-opus         # Claim it
+aibuddy transition <id> --to in_progress --agent claude-opus  # Start work
+# ... do the work ...
+aibuddy transition <id> --to review --agent claude-opus       # Done, ready for review
+aibuddy transition <id> --to done --agent claude-opus         # Complete
+```
+
 ## Project Overview
 
 A machine-native ticket system for AI agent coordination. Not a project management UI — this is infrastructure that provides durable, structured work tracking with strict state machine enforcement, dependency tracking, and append-only history. Agents interact via CLI/API/MCP, not chat memory. See README.md for full roadmap.

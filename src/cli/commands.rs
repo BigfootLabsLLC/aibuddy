@@ -1,5 +1,6 @@
 use anyhow::Result;
 
+use crate::core::project::NewProject;
 use crate::core::service::TicketService;
 use crate::core::ticket::{NewTicket, TicketContext, TicketFilter, TicketState};
 use crate::identity::resolve_agent_with_profile;
@@ -23,8 +24,10 @@ pub fn run(db: Option<String>, profile: Option<String>, command: Command) -> Res
             creator,
             assignee,
             parent,
+            project,
         } => {
             let creator = resolve_agent_with_profile(creator.as_deref(), profile.as_deref())?;
+            let project_id = resolve_project_id(&service, project.as_deref())?;
             let ticket = service.create_ticket(NewTicket {
                 title,
                 description,
@@ -35,6 +38,7 @@ pub fn run(db: Option<String>, profile: Option<String>, command: Command) -> Res
                 creator,
                 assignee,
                 parent_id: parent,
+                project_id,
                 context: None,
             })?;
             println!("{}", serde_json::to_string_pretty(&ticket)?);
@@ -46,8 +50,10 @@ pub fn run(db: Option<String>, profile: Option<String>, command: Command) -> Res
             creator,
             assignee,
             tag,
+            project,
             brief,
         } => {
+            let project_id = resolve_project_id(&service, project.as_deref())?;
             let filter = TicketFilter {
                 state: state
                     .map(|s| s.parse().map_err(|e: String| anyhow::anyhow!(e)))
@@ -59,12 +65,16 @@ pub fn run(db: Option<String>, profile: Option<String>, command: Command) -> Res
                 assignee,
                 creator,
                 tag,
+                project_id,
             };
             let tickets = service.list_tickets(filter)?;
             if brief {
                 let brief_tickets: Vec<_> = tickets
                     .iter()
-                    .map(|t| brief_ticket(t))
+                    .map(|t| {
+                        let deps = service.get_dependencies(t.id).unwrap_or_default();
+                        brief_ticket(t, deps)
+                    })
                     .collect();
                 println!("{}", serde_json::to_string_pretty(&brief_tickets)?);
             } else {
@@ -103,7 +113,8 @@ pub fn run(db: Option<String>, profile: Option<String>, command: Command) -> Res
         Command::Get { id, brief } => {
             let ticket = service.get_ticket(id)?;
             if brief {
-                println!("{}", serde_json::to_string_pretty(&brief_ticket(&ticket))?);
+                let deps = service.get_dependencies(id).unwrap_or_default();
+                println!("{}", serde_json::to_string_pretty(&brief_ticket(&ticket, deps))?);
             } else {
                 println!("{}", serde_json::to_string_pretty(&ticket)?);
             }
@@ -209,7 +220,13 @@ pub fn run(db: Option<String>, profile: Option<String>, command: Command) -> Res
                 service.get_children(id)?
             };
             if brief {
-                let brief_tickets: Vec<_> = tickets.iter().map(|t| brief_ticket(t)).collect();
+                let brief_tickets: Vec<_> = tickets
+                    .iter()
+                    .map(|t| {
+                        let deps = service.get_dependencies(t.id).unwrap_or_default();
+                        brief_ticket(t, deps)
+                    })
+                    .collect();
                 println!("{}", serde_json::to_string_pretty(&brief_tickets)?);
             } else {
                 println!("{}", serde_json::to_string_pretty(&tickets)?);
@@ -239,7 +256,29 @@ pub fn run(db: Option<String>, profile: Option<String>, command: Command) -> Res
             let events = service.get_history(id)?;
             println!("{}", serde_json::to_string_pretty(&events)?);
         }
-        Command::ServeMcp | Command::Init { .. } => {
+        Command::CreateProject {
+            name,
+            description,
+            parent,
+        } => {
+            let project = service.create_project(NewProject {
+                name,
+                description,
+                parent_id: parent,
+            })?;
+            println!("{}", serde_json::to_string_pretty(&project)?);
+        }
+        Command::ListProjects => {
+            let projects = service.list_projects()?;
+            println!("{}", serde_json::to_string_pretty(&projects)?);
+        }
+        Command::SetProject { id, project, agent } => {
+            let agent = resolve_agent_with_profile(agent.as_deref(), profile.as_deref())?;
+            let project_id = resolve_project_id(&service, project.as_deref())?;
+            let ticket = service.set_ticket_project(id, project_id, &agent)?;
+            println!("{}", serde_json::to_string_pretty(&ticket)?);
+        }
+        Command::ServeMcp | Command::Serve { .. } | Command::Init { .. } => {
             // Handled in main.rs before this function
             unreachable!("handled in main");
         }
@@ -248,12 +287,41 @@ pub fn run(db: Option<String>, profile: Option<String>, command: Command) -> Res
     Ok(())
 }
 
-fn brief_ticket(t: &crate::core::ticket::Ticket) -> serde_json::Value {
-    serde_json::json!({
+/// Resolve a project specifier (ID or name) to a project ID.
+fn resolve_project_id(
+    service: &TicketService<SqliteStorage>,
+    project: Option<&str>,
+) -> Result<Option<i64>> {
+    match project {
+        None => Ok(None),
+        Some(s) => {
+            // Try parsing as ID first
+            if let Ok(id) = s.parse::<i64>() {
+                // Verify project exists
+                service.get_project(id)?;
+                Ok(Some(id))
+            } else {
+                // Try by name
+                let p = service.get_project_by_name(s)?;
+                Ok(Some(p.id))
+            }
+        }
+    }
+}
+
+fn brief_ticket(t: &crate::core::ticket::Ticket, depends_on: Vec<i64>) -> serde_json::Value {
+    let mut v = serde_json::json!({
         "id": t.id,
         "title": t.title,
         "state": t.state,
         "priority": t.priority,
         "claimed_by": t.claimed_by,
-    })
+    });
+    if let Some(pid) = t.parent_id {
+        v["parent_id"] = serde_json::json!(pid);
+    }
+    if !depends_on.is_empty() {
+        v["depends_on"] = serde_json::json!(depends_on);
+    }
+    v
 }

@@ -1,6 +1,7 @@
 use super::comment::Comment;
 use super::error::TicketError;
 use super::history::{HistoryEvent, NewHistoryEvent};
+use super::project::{NewProject, Project};
 use super::state_machine::can_transition;
 use super::ticket::{NewTicket, Ticket, TicketContext, TicketFilter, TicketLink, TicketState};
 use crate::storage::Storage;
@@ -444,9 +445,54 @@ impl<S: Storage> TicketService<S> {
         self.storage.get_comments(ticket_id)
     }
 
+    pub fn get_dependencies(&self, ticket_id: i64) -> Result<Vec<i64>, TicketError> {
+        self.storage.get_dependencies(ticket_id)
+    }
+
     pub fn get_history(&self, ticket_id: i64) -> Result<Vec<HistoryEvent>, TicketError> {
         self.storage.get_ticket(ticket_id)?;
         self.storage.get_history(ticket_id)
+    }
+
+    // --- Projects ---
+
+    pub fn create_project(&self, new_project: NewProject) -> Result<Project, TicketError> {
+        self.storage.create_project(new_project)
+    }
+
+    pub fn get_project(&self, id: i64) -> Result<Project, TicketError> {
+        self.storage.get_project(id)
+    }
+
+    pub fn get_project_by_name(&self, name: &str) -> Result<Project, TicketError> {
+        self.storage.get_project_by_name(name)
+    }
+
+    pub fn list_projects(&self) -> Result<Vec<Project>, TicketError> {
+        self.storage.list_projects()
+    }
+
+    pub fn set_ticket_project(
+        &self,
+        ticket_id: i64,
+        project_id: Option<i64>,
+        agent: &str,
+    ) -> Result<Ticket, TicketError> {
+        self.storage.get_ticket(ticket_id)?;
+        if let Some(pid) = project_id {
+            self.storage.get_project(pid)?;
+        }
+        self.storage.set_ticket_project(ticket_id, project_id)?;
+        self.storage.append_history(NewHistoryEvent {
+            ticket_id,
+            event_type: "project_changed".into(),
+            agent_id: Some(agent.into()),
+            from_state: None,
+            to_state: None,
+            reason: None,
+            data: Some(serde_json::json!({ "project_id": project_id })),
+        })?;
+        self.storage.get_ticket(ticket_id)
     }
 
     /// Calculate the depth of a ticket in the parent chain (0 = root ticket)

@@ -246,8 +246,10 @@ def test_parent_child(db: str):
 
     # Brief output
     brief = run(["children", str(pid), "--brief"], db)
+    required = {"id", "title", "state", "priority", "claimed_by"}
+    allowed = required | {"parent_id", "depends_on", "project_id"}
     check("children brief output", all(
-        set(t.keys()) == {"id", "title", "state", "priority", "claimed_by"}
+        required <= set(t.keys()) <= allowed
         for t in brief
     ))
 
