@@ -291,7 +291,7 @@ pub fn run(db: Option<String>, profile: Option<String>, command: Command) -> Res
             let ticket = service.set_ticket_project(id, project_id, &agent)?;
             println!("{}", serde_json::to_string_pretty(&ticket)?);
         }
-        Command::ServeMcp | Command::Serve { .. } | Command::Init { .. } => {
+        Command::ServeMcp | Command::Serve { .. } | Command::Init { .. } | Command::InitClaude => {
             // Handled in main.rs before this function
             unreachable!("handled in main");
         }
@@ -320,6 +320,59 @@ fn resolve_project_id(
             }
         }
     }
+}
+
+pub fn claude_md_snippet() -> &'static str {
+    r#"## Work Tracking with aibuddy
+
+**Always use aibuddy tickets to track your work.** This project uses aibuddy for
+durable, structured work tracking. Do not rely on chat memory — use the ticket system.
+
+### Setup
+
+Set your database path (adjust if needed):
+```bash
+export AIBUDDY_DB=~/.config/aibuddy/aibuddy.db
+```
+
+### Workflow
+
+1. **Before starting work**, list open tickets:
+   ```bash
+   aibuddy list --brief
+   ```
+
+2. **Claim and start** a ticket when you begin work:
+   ```bash
+   aibuddy claim <id> --agent <your-name>
+   aibuddy transition <id> --to in_progress --agent <your-name>
+   ```
+
+3. **Transition to review** when work is complete:
+   ```bash
+   aibuddy transition <id> --to review --agent <your-name>
+   ```
+
+4. **Create new tickets** when you discover additional work:
+   ```bash
+   aibuddy create --title "Description of work" --creator <your-name>
+   ```
+
+5. **Add comments** to share context with other agents:
+   ```bash
+   aibuddy comment <id> --content "Status update or notes" --agent <your-name>
+   ```
+
+### Rules
+
+- Always check `aibuddy list --brief` at the start of a session
+- Claim tickets before working on them
+- Never skip straight to done — go through in_progress and review
+- Create tickets for work you discover but won't do immediately
+- Use `aibuddy children <id> --brief` to check subtask progress
+- Add dependencies with `aibuddy depend <id> --depends-on <other-id>`
+- The web dashboard at `./start-web.sh` shows live ticket status for humans
+"#
 }
 
 fn brief_ticket(t: &crate::core::ticket::Ticket, depends_on: Vec<i64>) -> serde_json::Value {

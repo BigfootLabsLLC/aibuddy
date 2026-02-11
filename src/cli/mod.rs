@@ -338,6 +338,8 @@ pub enum Command {
         #[arg(long, default_value = "3000")]
         port: u16,
     },
+    /// Output a CLAUDE.md snippet with AI agent best practices for using aibuddy
+    InitClaude,
     /// Initialize agent identity (generates keypair, stores in local DB)
     Init {
         /// Agent name

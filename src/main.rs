@@ -47,6 +47,9 @@ async fn main() -> Result<()> {
                 });
             aibuddy::web::serve_web(&db_path, *port).await?;
         }
+        Command::InitClaude => {
+            print!("{}", aibuddy::cli::commands::claude_md_snippet());
+        }
         Command::Init { name, no_default } => {
             let pubkey = aibuddy::identity::init_profile(name, !no_default)?;
             println!(
