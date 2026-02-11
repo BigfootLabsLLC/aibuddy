@@ -341,9 +341,16 @@ evtSource.addEventListener('ticket_updated', (e) => {
 });
 evtSource.addEventListener('comment_added', () => refresh());
 
+// Skip poll refresh if user is typing in a form field
+function safeRefresh() {
+  const active = document.activeElement;
+  if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')) return;
+  refresh();
+}
+
 // Initial load + poll every 3s to catch CLI/MCP changes
 refresh();
-setInterval(refresh, 3000);
+setInterval(safeRefresh, 3000);
 </script>
 </body>
 </html>
@@ -664,9 +671,16 @@ evtSource.addEventListener('comment_added', (e) => {
   if (data.ticket_id == ticketId) load();
 });
 
+// Skip poll refresh if user is typing in a form field
+function safeLoad() {
+  const active = document.activeElement;
+  if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')) return;
+  load();
+}
+
 // Initial load + poll every 3s to catch CLI/MCP changes
 load();
-setInterval(load, 3000);
+setInterval(safeLoad, 3000);
 </script>
 </body>
 </html>
